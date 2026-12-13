@@ -1,0 +1,682 @@
+{
+  "source": "https://openapi.propresenter.com/swagger.json",
+  "source_sha256": "073e12d4ca6fd25e47453780d7b260603320c6196c965a6c7dd37f1b259a1312",
+  "retrieved_on": "2026-10-26",
+  "info": {
+    "title": "ProPresenter API",
+    "version": "1.0",
+    "description": "Public API for controlling and retrieving information from ProPresenter."
+  },
+  "notes": [
+    "Official unversioned documentation snapshot; not confirmation of the installed application version.",
+    "The presentation schema requires current_location/name and slide image but does not define their properties. Unknown current_location/image semantics remain unimplemented; top-level name reflects the known presentation name."
+  ],
+  "paths": {
+    "/v1/presentation/{uuid}": {
+      "get": {
+        "operationId": "presentationGet",
+        "tags": [
+          "Presentation"
+        ],
+        "summary": "Requests the details of the specified presentation.",
+        "parameters": [
+          {
+            "in": "path",
+            "required": true,
+            "name": "uuid",
+            "description": "The UUID of the presentation to look up.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "3C39C433-5C18-4F51-B357-55BB870227C4"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request was processed successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "groups",
+                    "name",
+                    "has_timeline",
+                    "current_location",
+                    "destination"
+                  ],
+                  "properties": {
+                    "id": {
+                      "allOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "uuid",
+                            "name",
+                            "index"
+                          ],
+                          "properties": {
+                            "uuid": {
+                              "type": "string",
+                              "description": "The UUID of the item",
+                              "example": "942C3FC3-C4B2-44F7-A55D-4CC913BB8A5D"
+                            },
+                            "name": {
+                              "type": "string",
+                              "description": "The user-defined name of the item",
+                              "example": "My Item"
+                            },
+                            "index": {
+                              "type": "integer",
+                              "description": "The index of the item",
+                              "example": 3
+                            }
+                          }
+                        }
+                      ],
+                      "example": {
+                        "uuid": "942C3FC3-C4B2-44F7-A55D-4CC913BB8A5D",
+                        "name": "Amazing Grace",
+                        "index": 2
+                      }
+                    },
+                    "groups": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name",
+                          "color",
+                          "slides"
+                        ],
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "example": "Verse 1"
+                          },
+                          "color": {
+                            "type": "object",
+                            "required": [
+                              "red",
+                              "green",
+                              "blue",
+                              "alpha"
+                            ],
+                            "properties": {
+                              "red": {
+                                "type": "number",
+                                "description": "The red component of the color, between 0 and 1",
+                                "example": 0
+                              },
+                              "green": {
+                                "type": "number",
+                                "description": "The green component of the color, between 0 and 1",
+                                "example": 0.54
+                              },
+                              "blue": {
+                                "type": "number",
+                                "description": "The blue component of the color, between 0 and 1",
+                                "example": 0.87
+                              },
+                              "alpha": {
+                                "type": "number",
+                                "description": "The alpha component of the color, between 0 and 1",
+                                "example": 1,
+                                "default": 1
+                              }
+                            }
+                          },
+                          "slides": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "enabled",
+                                "notes",
+                                "text",
+                                "image",
+                                "label",
+                                "color"
+                              ],
+                              "properties": {
+                                "enabled": {
+                                  "type": "boolean",
+                                  "description": "Is this slide enabled"
+                                },
+                                "notes": {
+                                  "type": "string",
+                                  "description": "Notes to be showed along with the slide",
+                                  "example": ""
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "description": "Slide text",
+                                  "example": "Amazing Grace\nHow sweet the sound"
+                                },
+                                "label": {
+                                  "type": "string",
+                                  "description": "The label for the slide",
+                                  "example": "Acoustic"
+                                },
+                                "color": {
+                                  "type": "object",
+                                  "required": [
+                                    "red",
+                                    "green",
+                                    "blue",
+                                    "alpha"
+                                  ],
+                                  "properties": {
+                                    "red": {
+                                      "type": "number",
+                                      "description": "The red component of the color, between 0 and 1",
+                                      "example": 0
+                                    },
+                                    "green": {
+                                      "type": "number",
+                                      "description": "The green component of the color, between 0 and 1",
+                                      "example": 0.54
+                                    },
+                                    "blue": {
+                                      "type": "number",
+                                      "description": "The blue component of the color, between 0 and 1",
+                                      "example": 0.87
+                                    },
+                                    "alpha": {
+                                      "type": "number",
+                                      "description": "The alpha component of the color, between 0 and 1",
+                                      "example": 1,
+                                      "default": 1
+                                    }
+                                  }
+                                },
+                                "size": {
+                                  "type": "object",
+                                  "required": [
+                                    "width",
+                                    "height"
+                                  ],
+                                  "properties": {
+                                    "width": {
+                                      "type": "integer",
+                                      "description": "The width of the slide, in pixels",
+                                      "example": 1920
+                                    },
+                                    "height": {
+                                      "type": "integer",
+                                      "description": "The height of the slide, in pixels",
+                                      "example": 1080
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "has_timeline": {
+                      "type": "boolean",
+                      "description": "True if this presentation has an associated timeline"
+                    },
+                    "presentation_path": {
+                      "type": "string",
+                      "description": "The path to the presentation file on disk",
+                      "example": "/Users/someuser/Documents/ProPresenter/Libraries/Default/Amazing Grace.pro"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "description": "The presentation destination:\n  * `presentation` - Presentation layer\n  * `announcements` - Announcements layer\n",
+                      "enum": [
+                        "presentation",
+                        "announcements"
+                      ],
+                      "example": "announcements",
+                      "default": "presentation"
+                    },
+                    "has_timeline_items": {
+                      "type": "bool",
+                      "description": "true if the presentation has items in its timeline, false otherwise",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The receiving machine does not have Network enabled or the requested path was not found."
+          }
+        }
+      }
+    },
+    "/v1/presentation/active": {
+      "get": {
+        "operationId": "presentationGetActive",
+        "tags": [
+          "Presentation"
+        ],
+        "summary": "Requests the details of the currently active presentation.",
+        "parameters": [
+          {
+            "in": "query",
+            "required": false,
+            "name": "chunked",
+            "description": "Turns this request into a streaming chunked response. Each chunk returned by the endpoint\nis equal to the standard response. Each time the data updates, a chunk will be sent, until\nthe connection is closed.\n\nMost browsers can only handle 5-6 open connections per page. If more connections than\nthis are required, use the [/v1/status/updates](#/Status/statusUpdatesGet) endpoint, which functions as an aggregator\nallowing the data from multiple endpoints to be consolidated into one.\n",
+            "schema": {
+              "type": "boolean"
+            },
+            "default": false
+          },
+          {
+            "in": "query",
+            "required": false,
+            "name": "sse",
+            "description": "Changes the output format of a chunked request to meet the server-side-event [specification](https://html.spec.whatwg.org/multipage/server-sent-events.html).\nThe value of this parameter is irrelevant; only the presence of the parameter matters.\n",
+            "schema": {
+              "type": {}
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request was processed successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "presentation": {
+                      "type": "object",
+                      "required": [
+                        "groups",
+                        "name",
+                        "has_timeline",
+                        "current_location",
+                        "destination"
+                      ],
+                      "properties": {
+                        "id": {
+                          "allOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "uuid",
+                                "name",
+                                "index"
+                              ],
+                              "properties": {
+                                "uuid": {
+                                  "type": "string",
+                                  "description": "The UUID of the item",
+                                  "example": "942C3FC3-C4B2-44F7-A55D-4CC913BB8A5D"
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "description": "The user-defined name of the item",
+                                  "example": "My Item"
+                                },
+                                "index": {
+                                  "type": "integer",
+                                  "description": "The index of the item",
+                                  "example": 3
+                                }
+                              }
+                            }
+                          ],
+                          "example": {
+                            "uuid": "942C3FC3-C4B2-44F7-A55D-4CC913BB8A5D",
+                            "name": "Amazing Grace",
+                            "index": 2
+                          }
+                        },
+                        "groups": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "name",
+                              "color",
+                              "slides"
+                            ],
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "example": "Verse 1"
+                              },
+                              "color": {
+                                "type": "object",
+                                "required": [
+                                  "red",
+                                  "green",
+                                  "blue",
+                                  "alpha"
+                                ],
+                                "properties": {
+                                  "red": {
+                                    "type": "number",
+                                    "description": "The red component of the color, between 0 and 1",
+                                    "example": 0
+                                  },
+                                  "green": {
+                                    "type": "number",
+                                    "description": "The green component of the color, between 0 and 1",
+                                    "example": 0.54
+                                  },
+                                  "blue": {
+                                    "type": "number",
+                                    "description": "The blue component of the color, between 0 and 1",
+                                    "example": 0.87
+                                  },
+                                  "alpha": {
+                                    "type": "number",
+                                    "description": "The alpha component of the color, between 0 and 1",
+                                    "example": 1,
+                                    "default": 1
+                                  }
+                                }
+                              },
+                              "slides": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "required": [
+                                    "enabled",
+                                    "notes",
+                                    "text",
+                                    "image",
+                                    "label",
+                                    "color"
+                                  ],
+                                  "properties": {
+                                    "enabled": {
+                                      "type": "boolean",
+                                      "description": "Is this slide enabled"
+                                    },
+                                    "notes": {
+                                      "type": "string",
+                                      "description": "Notes to be showed along with the slide",
+                                      "example": ""
+                                    },
+                                    "text": {
+                                      "type": "string",
+                                      "description": "Slide text",
+                                      "example": "Amazing Grace\nHow sweet the sound"
+                                    },
+                                    "label": {
+                                      "type": "string",
+                                      "description": "The label for the slide",
+                                      "example": "Acoustic"
+                                    },
+                                    "color": {
+                                      "type": "object",
+                                      "required": [
+                                        "red",
+                                        "green",
+                                        "blue",
+                                        "alpha"
+                                      ],
+                                      "properties": {
+                                        "red": {
+                                          "type": "number",
+                                          "description": "The red component of the color, between 0 and 1",
+                                          "example": 0
+                                        },
+                                        "green": {
+                                          "type": "number",
+                                          "description": "The green component of the color, between 0 and 1",
+                                          "example": 0.54
+                                        },
+                                        "blue": {
+                                          "type": "number",
+                                          "description": "The blue component of the color, between 0 and 1",
+                                          "example": 0.87
+                                        },
+                                        "alpha": {
+                                          "type": "number",
+                                          "description": "The alpha component of the color, between 0 and 1",
+                                          "example": 1,
+                                          "default": 1
+                                        }
+                                      }
+                                    },
+                                    "size": {
+                                      "type": "object",
+                                      "required": [
+                                        "width",
+                                        "height"
+                                      ],
+                                      "properties": {
+                                        "width": {
+                                          "type": "integer",
+                                          "description": "The width of the slide, in pixels",
+                                          "example": 1920
+                                        },
+                                        "height": {
+                                          "type": "integer",
+                                          "description": "The height of the slide, in pixels",
+                                          "example": 1080
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "has_timeline": {
+                          "type": "boolean",
+                          "description": "True if this presentation has an associated timeline"
+                        },
+                        "presentation_path": {
+                          "type": "string",
+                          "description": "The path to the presentation file on disk",
+                          "example": "/Users/someuser/Documents/ProPresenter/Libraries/Default/Amazing Grace.pro"
+                        },
+                        "destination": {
+                          "type": "string",
+                          "description": "The presentation destination:\n  * `presentation` - Presentation layer\n  * `announcements` - Announcements layer\n",
+                          "enum": [
+                            "presentation",
+                            "announcements"
+                          ],
+                          "example": "announcements",
+                          "default": "presentation"
+                        },
+                        "has_timeline_items": {
+                          "type": "bool",
+                          "description": "true if the presentation has items in its timeline, false otherwise",
+                          "example": false
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The receiving machine does not have Network enabled or the requested path was not found."
+          }
+        }
+      }
+    },
+    "/v1/presentation/slide_index": {
+      "get": {
+        "operationId": "presentationGetSlideIndex",
+        "tags": [
+          "Presentation"
+        ],
+        "summary": "Requests the index of the current slide/cue within the currently active presentation.",
+        "parameters": [
+          {
+            "in": "query",
+            "required": false,
+            "name": "chunked",
+            "description": "Turns this request into a streaming chunked response. Each chunk returned by the endpoint\nis equal to the standard response. Each time the data updates, a chunk will be sent, until\nthe connection is closed.\n\nMost browsers can only handle 5-6 open connections per page. If more connections than\nthis are required, use the [/v1/status/updates](#/Status/statusUpdatesGet) endpoint, which functions as an aggregator\nallowing the data from multiple endpoints to be consolidated into one.\n",
+            "schema": {
+              "type": "boolean"
+            },
+            "default": false
+          },
+          {
+            "in": "query",
+            "required": false,
+            "name": "sse",
+            "description": "Changes the output format of a chunked request to meet the server-side-event [specification](https://html.spec.whatwg.org/multipage/server-sent-events.html).\nThe value of this parameter is irrelevant; only the presence of the parameter matters.\n",
+            "schema": {
+              "type": {}
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request was processed successfully.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "presentation_index": {
+                      "type": "object",
+                      "nullable": true,
+                      "required": [
+                        "index",
+                        "presentation_id"
+                      ],
+                      "properties": {
+                        "index": {
+                          "type": "integer"
+                        },
+                        "presentation_id": {
+                          "allOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "uuid",
+                                "name",
+                                "index"
+                              ],
+                              "properties": {
+                                "uuid": {
+                                  "type": "string",
+                                  "description": "The UUID of the item",
+                                  "example": "942C3FC3-C4B2-44F7-A55D-4CC913BB8A5D"
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "description": "The user-defined name of the item",
+                                  "example": "My Item"
+                                },
+                                "index": {
+                                  "type": "integer",
+                                  "description": "The index of the item",
+                                  "example": 3
+                                }
+                              }
+                            }
+                          ],
+                          "example": {
+                            "uuid": "3C39C433-5C18-4F51-B357-55BB870227C4",
+                            "name": "Amazing Grace",
+                            "index": 2
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The receiving machine does not have Network enabled or the requested path was not found."
+          }
+        }
+      }
+    },
+    "/v1/presentation/{uuid}/thumbnail/{index}": {
+      "get": {
+        "operationId": "presentationThumbnailGet",
+        "tags": [
+          "Presentation"
+        ],
+        "summary": "Requests a thumbnail image of the specified cue inside the specified presentation at the given quality value.",
+        "parameters": [
+          {
+            "in": "path",
+            "required": true,
+            "name": "uuid",
+            "description": "The UUID of the presentation to look up.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "3C39C433-5C18-4F51-B357-55BB870227C4"
+          },
+          {
+            "in": "path",
+            "required": true,
+            "name": "index",
+            "description": "The index of the cue to use. Respects the selected arrangement of cues.",
+            "schema": {
+              "type": "integer"
+            },
+            "example": 0
+          },
+          {
+            "in": "query",
+            "required": false,
+            "name": "quality",
+            "description": "The desired quality of the thumbnail. The value is the number of pixels in the _largest_ dimension of the image,\ni.e. if the image is landscape (wider than it is tall), it is the _width_ of the image. If the image is portrait\n(taller than it is wide), it is the _height_ of the image.\n",
+            "schema": {
+              "type": "integer",
+              "example": 400,
+              "default": 400
+            }
+          },
+          {
+            "in": "query",
+            "required": false,
+            "name": "thumbnail_type",
+            "description": "The desired file format of the thumbnail.\nIt is important to note that this query parameter takes precedence over the accept header.\n\nIf you leave this blank and do not specify the image format in the accept header, this will return a JPEG image by default.\n",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "jpeg",
+                "png"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request was processed successfully.",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "example": "image data here"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary",
+                  "example": "image data here"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request was not authorized."
+          },
+          "404": {
+            "description": "The receiving machine does not have Network enabled or the requested path was not found."
+          }
+        }
+      }
+    }
+  }
+}

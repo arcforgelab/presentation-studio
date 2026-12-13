@@ -1,0 +1,1 @@
+<osis><osisText osisIDWork="synthetic-milestones"><header><work><title>Milestones</title></work></header><div type="book" osisID="Demo"><chapter osisID="Demo.1"><verse osisID="Demo.1.1" sID="Demo.1.1"/>Синтетический <hi>первый</hi> текст.<verse eID="Demo.1.1"/><verse osisID="Demo.1.2" sID="Demo.1.2"/>Second &lt;example&gt;.<verse eID="Demo.1.2"/></chapter></div></osisText></osis>

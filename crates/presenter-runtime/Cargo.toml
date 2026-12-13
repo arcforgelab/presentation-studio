@@ -1,0 +1,24 @@
+[package]
+name = "presenter-runtime"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+
+[dependencies]
+presenter-core.workspace = true
+presenter-automation = { path = "../presenter-automation" }
+presenter-render.workspace = true
+presenter-media = { path = "../presenter-media", default-features = false }
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+image.workspace = true
+tempfile.workspace = true
+tiny_http = "0.12"
+chrono = "0.4"
+percent-encoding = "2"
+
+[dev-dependencies]
+ureq = { version = "3", default-features = false, features = ["json"] }

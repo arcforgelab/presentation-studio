@@ -1,0 +1,24 @@
+[package]
+name = "presenter-media"
+version = "0.1.0"
+edition = "2024"
+rust-version.workspace = true
+
+[features]
+default = ["gstreamer"]
+gstreamer = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+
+[dependencies]
+anyhow = "1"
+fs2 = "0.4"
+memmap2 = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+gstreamer = { version = "0.24", optional = true }
+gstreamer-app = { version = "0.24", optional = true }
+gstreamer-video = { version = "0.24", optional = true }
+
+[[bin]]
+name = "presenter-media-worker"
+path = "src/bin/worker.rs"
+required-features = ["gstreamer"]

@@ -1,0 +1,35 @@
+[package]
+name = "presenter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+presenter-core.workspace = true
+presenter-media = { path = "../../crates/presenter-media", default-features = false }
+presenter-render.workspace = true
+presenter-store.workspace = true
+presenter-compat.workspace = true
+presenter-bible.workspace = true
+presenter-profile.workspace = true
+presenter-pptx.workspace = true
+presenter-automation = { path = "../../crates/presenter-automation" }
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+image.workspace = true
+rfd = "0.17"
+ureq = { version = "3", default-features = false, features = ["json"] }
+directories = "6"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+
+rusqlite = { version = "0.37", features = ["bundled"] }

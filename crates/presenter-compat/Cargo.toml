@@ -1,0 +1,20 @@
+[package]
+name = "presenter-compat"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+presenter-core.workspace = true
+thiserror.workspace = true
+encoding_rs = "0.8"
+uuid.workspace = true
+tempfile.workspace = true
+percent-encoding = "2"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+sha2 = "0.10"
+

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Presentation Studio
+Name[ru]=Presentation Studio
+Comment=Live multimedia presentations
+Comment[ru]=Мультимедийные презентации для мероприятий
+Exec=presentation-studio
+TryExec=presentation-studio
+Icon=com.presentationstudio.Presenter
+Terminal=false
+Categories=Office;Presentation;
+StartupNotify=true
+StartupWMClass=com.presentationstudio.Presenter

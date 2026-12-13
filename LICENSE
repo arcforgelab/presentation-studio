@@ -1,0 +1,9 @@
+Presentation Studio — commercial product under development.
+
+All rights reserved by the respective copyright holders. No distribution license
+for the original application code has been granted by this repository yet.
+
+Third-party libraries, fonts, schemas, and other materials retain their own
+licenses. See vendor/propresenter/LICENSE, crates/presenter-render/assets/FONT-LICENSE.txt,
+Cargo.lock, and the generated third-party notices in development bundles.
+

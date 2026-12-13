@@ -1,0 +1,24 @@
+Presentation Studio — unsigned development build
+
+This package contains the operator, independent output runtime, and media worker.
+It is not a commercially qualified release. Linux packages may include a verified
+media runtime matching the assembly host; check bundle-manifest.json and runtime/.
+Otherwise GStreamer and codec plugins remain external dependencies. GPU drivers,
+the host C library and the desktop/audio services remain external dependencies. Build-platform paths can remain in native dynamic-library
+references; use a compatible development machine with the same dependencies.
+
+Linux: run ./install.sh to add the application to your menu and Desktop without
+administrator privileges, or run ./launch.sh from the extracted directory. The
+installer preserves documents and prior program releases. Russian instructions
+are in УСТАНОВКА.txt.
+Windows: run presenter.exe after configuring the matching GStreamer installation.
+macOS: the .app is an unsigned development wrapper; it has no bundled GStreamer
+framework, no notarization, and no tested minimum macOS/architecture matrix.
+The executable can also be started from Contents/MacOS/presenter in a terminal.
+
+Closing the operator leaves the output process and its current show running.
+End output explicitly from the application's controls before finishing a session.
+
+Review packaging/README.md in the source tree for native prerequisites and the
+scope of continuous integration. Dependency inventory is an engineering aid,
+not a completed license audit or an assertion of commercial codec rights.

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osis xmlns="http://www.bibletechnologies.net/2003/OSIS/namespace">
+  <osisText osisIDWork="synthetic-osis" xml:lang="ru">
+    <header><work osisWork="synthetic-osis"><title>Учебные контейнеры OSIS</title></work></header>
+    <div type="book" osisID="Test"><title type="main">Книга примеров</title><chapter osisID="Test.1">
+      <verse osisID="Test.1.1">Первый <hi type="bold">разноцветный</hi> образец &#x1F600;.</verse>
+      <verse osisID="Test.1.2">Второй образец<lb/>с новой строкой.</verse>
+    </chapter></div>
+  </osisText>
+</osis>

@@ -1,0 +1,40 @@
+application_info { platform: PLATFORM_MACOS application: APPLICATION_PROPRESENTER application_version { major_version: 21 minor_version: 4 build: "352583705" } }
+uuid { string: "90e8f111-1111-4444-aaaa-111111111111" }
+name: "Schema fixture — not native-app verified"
+category: "Song"
+cue_groups {
+  group { uuid { string: "90e8f222-2222-4444-aaaa-222222222222" } name: "Verse 1" color { red: 0.2 green: 0.5 blue: 0.9 alpha: 1 } }
+  cue_identifiers { string: "90e8f333-3333-4444-aaaa-333333333333" }
+}
+cues {
+  uuid { string: "90e8f333-3333-4444-aaaa-333333333333" }
+  name: "Verse 1 slide"
+  isEnabled: true
+  actions {
+    uuid { string: "90e8f444-4444-4444-aaaa-444444444444" }
+    isEnabled: true
+    type: ACTION_TYPE_PRESENTATION_SLIDE
+    slide { presentation {
+      base_slide {
+        size { width: 1920 height: 1080 }
+        uuid { string: "90e8f555-5555-4444-aaaa-555555555555" }
+        draws_background_color: true
+        background_color { red: 0.1 green: 0.2 blue: 0.3 alpha: 1 }
+        elements { element {
+          uuid { string: "90e8f666-6666-4444-aaaa-666666666666" }
+          name: "Lyrics"
+          bounds { origin { x: 80 y: 120 } size { width: 1760 height: 840 } }
+          opacity: 1
+          text {
+            attributes { font { name: "Arial" family: "Arial" size: 64 bold: true } text_solid_fill { red: 1 green: 1 blue: 1 alpha: 1 } paragraph_style { alignment: ALIGNMENT_CENTER } }
+            rtf_data: "{\\rtf1\\ansi\\ansicpg1251{\\fonttbl{\\f0 Arial;}}\\f0\\fs128\\b \\u1041?\\u1086?\\u1075? \\b0 is good\\line All the time}"
+            vertical_alignment: VERTICAL_ALIGNMENT_MIDDLE
+          }
+        } }
+      }
+      notes { rtf_data: "{\\rtf1\\ansi Notes for operator}" }
+      transition { duration: 0.5 }
+    } }
+  }
+  actions { uuid { string: "90e8f777-7777-4444-aaaa-777777777777" } type: ACTION_TYPE_TIMER isEnabled: true timer { action_type: ACTION_START } }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "presenter-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+presenter-core.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+zip = { version = "4", default-features = false, features = ["deflate"] }
+thiserror.workspace = true
+tempfile.workspace = true
+uuid.workspace = true
+rusqlite = { version = "0.37", features = ["bundled"] }

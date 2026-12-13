@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<XMLBIBLE biblename="Синтетический учебный перевод">
+  <INFORMATION><identifier>synthetic-zef</identifier><title>Test translation</title></INFORMATION>
+  <BIBLEBOOK bnumber="1" bname="Учебная книга" bsname="Уч">
+    <CHAPTER cnumber="1">
+      <VERS vnumber="1">Учебный <STYLE css="font-weight:bold">свет &amp; цвет</STYLE> освещает путь.</VERS>
+      <VERS vnumber="2">Это вымышленный текст <NOTE>примечание автора</NOTE> для проверки импорта.</VERS>
+    </CHAPTER>
+    <CHAPTER cnumber="2"><VERS vnumber="1"><![CDATA[Знаки < > & остаются текстом.]]></VERS></CHAPTER>
+  </BIBLEBOOK>
+</XMLBIBLE>

@@ -1,0 +1,158 @@
+name: Native development builds
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: '1'
+
+jobs:
+  linux:
+    name: Linux — full workspace and GStreamer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Install native development dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential pkg-config python3 libfontconfig1-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev \
+            libwayland-dev libudev-dev libasound2-dev libdbus-1-dev \
+            libegl1-mesa-dev libvulkan1 mesa-vulkan-drivers \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-tools gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav
+      - name: Select Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          rustc --version
+      - name: Check launchers and packaging
+        run: |
+          bash -n run.sh
+          python3 -m unittest discover -s packaging -p 'test_*.py'
+      - name: Check installed GStreamer features
+        run: |
+          pkg-config --modversion gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0
+          gst-inspect-1.0 videotestsrc
+          gst-inspect-1.0 appsink
+          gst-inspect-1.0 libav
+      - name: Test complete workspace
+        run: cargo test --locked --workspace --all-targets
+      - name: Build all three development executables
+        run: cargo build --locked --workspace --bins
+      - name: Assemble dependency-dependent development archive
+        run: |
+          python3 packaging/collect_notices.py --output artifacts/notices
+          python3 packaging/bundle.py --platform linux --bin-dir target/debug --notices artifacts/notices --output artifacts/presentation-studio-linux-dev
+          tar -czf artifacts/presentation-studio-linux-dev.tar.gz -C artifacts presentation-studio-linux-dev
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: linux-native-development-archive
+          path: artifacts/presentation-studio-linux-dev.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS — full native workspace, unsigned development wrapper
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Install GStreamer and pkg-config
+        run: brew install gstreamer pkgconf
+      - name: Select Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          rustc --version
+      - name: Verify native prerequisites and packaging
+        run: |
+          pkg-config --modversion gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0
+          gst-inspect-1.0 videotestsrc
+          gst-inspect-1.0 appsink
+          python3 -m unittest discover -s packaging -p 'test_*.py'
+      - name: Test complete native workspace
+        run: cargo test --locked --workspace --all-targets
+      - name: Build all three native development executables
+        run: cargo build --locked --workspace --bins
+      - name: Assemble unsigned dependency-dependent app wrapper
+        run: |
+          python3 packaging/collect_notices.py --output artifacts/notices
+          python3 packaging/bundle.py --platform macos --bin-dir target/debug --notices artifacts/notices --output artifacts/presentation-studio-macos-dev
+          otool -L target/debug/presenter-media-worker > artifacts/presentation-studio-macos-dev/native-dependencies.txt
+          tar -czf artifacts/presentation-studio-macos-dev.tar.gz -C artifacts presentation-studio-macos-dev
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: macos-unsigned-native-development-archive
+          path: artifacts/presentation-studio-macos-dev.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows — portable UI/core/runtime checks, no video-worker qualification
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Select Rust stable MSVC
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          rustc --version
+      - name: Check PowerShell launcher syntax and packaging
+        shell: pwsh
+        run: |
+          $parseErrors = $null
+          $parseTokens = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'run.ps1'), [ref]$parseTokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
+          python -m unittest discover -s packaging -p 'test_*.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test workspace excluding the GStreamer-enabled media package
+        run: cargo test --locked --workspace --exclude presenter-media --all-targets
+      - name: Test portable shared media transport without GStreamer
+        run: cargo test --locked -p presenter-media --no-default-features --lib
+      - name: Build operator and output runtime without native media worker
+        run: cargo build --locked -p presenter -p presenter-runtime --bins
+      - name: Stage explicitly partial native build artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path artifacts/windows-portable-checks | Out-Null
+          Copy-Item target/debug/presenter.exe,target/debug/presenter-runtime.exe artifacts/windows-portable-checks
+          'Portable UI/core/output runtime build only. GStreamer media worker is excluded and video is not qualified. This is not a complete distribution.' | Set-Content artifacts/windows-portable-checks/READ-ME-FIRST.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-partial-operator-runtime-no-video-worker
+          path: artifacts/windows-portable-checks
+          if-no-files-found: error
+          retention-days: 14
