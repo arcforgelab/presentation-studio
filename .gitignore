@@ -1,0 +1,12 @@
+/target/
+/artifacts/
+/.local/
+*.db-wal
+*.db-shm
+.DS_Store
+/reference/
+__pycache__/
+*.py[cod]
+/ProPresenter.7z
+/ProPresenter_docs.7z
+
