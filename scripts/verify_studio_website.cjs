@@ -69,6 +69,36 @@ async function inspect(browser, [width,ua,platform,suffix,touch=0,hint]) {
     assert.equal(await page.locator('#download article[data-os] a[download]').count(),3)
     assert.equal(await page.locator('#migrator article a[download]').count(),2)
     assert.equal(await page.locator('#migrator a[download]').count(),4)
+    assert.equal(await page.locator('.top a[href="https://ekkya.ru/"]').isVisible(),true)
+    assert.equal(await page.locator('.top a[href="/releases/"]').isVisible(),true)
+    assert.doesNotMatch(await page.locator('body').innerText(),/церк(ов|в)/iu)
+    if (width===1440 || width===390 || width===320) {
+      const slide = page.locator('[data-slide="aurora"]')
+      await slide.click()
+      assert.equal(await slide.getAttribute('aria-pressed'),'true')
+      assert.equal(await page.locator('#cue').innerText(),'Включить микрофон №2')
+      assert.equal(await page.locator('#time').innerText(),'12:00')
+      const latest=await page.locator('.edition').getAttribute('href')
+      const archive=await context.newPage()
+      await archive.goto(origin+'/releases/')
+      const links=await archive.locator('.row').evaluateAll(rows=>rows.map(a=>a.pathname))
+      assert(links.includes(latest))
+      assert(links.length>=4)
+      for(const path of links){
+        const response=await archive.goto(origin+path)
+        assert.equal(response.status(),200)
+        assert.equal(await archive.evaluate(()=>document.documentElement.scrollWidth),width)
+        const files=archive.locator('article')
+        assert(await files.count()>=3)
+        for(const file of await files.all()){
+          assert.match(await file.locator('code').innerText(),/^[0-9a-f]{64}$/)
+          assert((await file.locator('a[download]').getAttribute('href')).includes('/'+path.split('/')[2]+'/'))
+        }
+        await archive.locator('article button').first().click()
+        await archive.getByText(/Скопировано|Выделено/).waitFor()
+      }
+      await archive.close()
+    }
     const topics = await page.locator('.topics a').evaluateAll(items=>items.map(a=>a.hash))
     const modes = await page.locator('button[data-view]').evaluateAll(items=>items.map(i=>i.dataset))
     if (width===1440 || width===390) {

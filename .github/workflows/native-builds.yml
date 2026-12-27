@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: native-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -21,6 +21,23 @@ env:
   PYTHONUTF8: '1'
 
 jobs:
+  source:
+    name: Export checked source ZIP
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 scripts/package_source.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: source
+          path: artifacts/Ekkya-Studio-*-Source.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   linux:
     name: Arch Linux x86_64 / Studio
     runs-on: ubuntu-24.04
@@ -56,6 +73,10 @@ jobs:
 
   windows:
     name: Windows x64 / Studio and Migrator (MinGW)
+    env:
+      # The Ubuntu toolchain's msvcrt import library lacks C99 math functions.
+      # Resolve those final imports from Windows 10's Universal CRT.
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: '-C link-arg=-lucrtbase'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

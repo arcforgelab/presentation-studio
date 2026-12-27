@@ -17,23 +17,31 @@ jobs:
     name: Check release tag and changelog
     if: github.repository == 'arcforgelab/presentation-studio' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    outputs:
+      issued: ${{ steps.version.outputs.issued }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: |
+      - id: version
+        run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           python3 packaging/github_release.py "$GITHUB_REF_NAME"
 
   native:
     needs: version
+    if: needs.version.outputs.issued == 'false'
     uses: ./.github/workflows/native-builds.yml
 
   assemble:
     name: Verify packages and export source
     runs-on: ubuntu-24.04
-    needs: native
+    needs: [version, native]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.native.result == 'success' ||
+       (needs.native.result == 'skipped' && needs.version.outputs.issued == 'true'))
     outputs:
       record: ${{ steps.verify.outputs.record }}
       archive: ${{ steps.upload.outputs.artifact-id }}
@@ -42,14 +50,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        if: needs.version.outputs.issued == 'false'
         with:
           pattern: native-*
           path: artifacts/release/files
           merge-multiple: true
       - id: verify
+        env:
+          ISSUED: ${{ needs.version.outputs.issued }}
         run: |
           files=artifacts/release/files
-          python3 scripts/package_source.py --output "$files/Ekkya-Studio-${GITHUB_REF_NAME#v}-Source.zip"
+          if [[ "$ISSUED" == false ]]; then
+            python3 scripts/package_source.py --output "$files/Ekkya-Studio-${GITHUB_REF_NAME#v}-Source.zip"
+          fi
           python3 packaging/github_release.py "$GITHUB_REF_NAME" --folder "$files"
           (cd "$files" && sha256sum --check SHA256SUMS.txt)
       - id: upload

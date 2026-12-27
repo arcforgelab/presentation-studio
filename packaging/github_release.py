@@ -12,7 +12,32 @@ import catalog
 ROOT = catalog.ROOT
 
 
-def prepare(folder,tag,version,sha):
+# These files were issued by the signing workstation before the switch to Actions.
+# Do not silently replace their bytes with a second build of the same version.
+ISSUED = {"0.2.21": "c4be641b1ca61dd404166de71306b4c1bb89b731618e2a1ed739d3a72f458f09"}
+
+
+def recover(folder,version):
+    url=f"{catalog.SITE}/releases/{version}/release.json"
+    options=["curl","--fail","--silent","--show-error","--retry","4","--connect-timeout","15","--max-time","600"]
+    data=subprocess.check_output([*options,"--max-filesize","50000",url])
+    if hashlib.sha256(data).hexdigest()!=ISSUED[version]:
+        raise ValueError("Published manifest differs from the pinned record")
+    original=catalog.validate(json.loads(data))
+    if original["version"]!=version or [f["file"] for f in original["files"]]!=catalog.distribution(version):
+        raise ValueError("Wrong files in the archived release")
+    folder.mkdir(parents=True)
+    for item in original["files"]:
+        name=item["file"]
+        path=folder/name
+        subprocess.run([*options,"--max-filesize",str(item["bytes"]),"-o",path,
+                        catalog.SITE+catalog.link(version,name)],check=True)
+        if catalog.info(path)!=item:
+            raise ValueError(f"Unexpected content for {name}")
+    return original["date"]
+
+
+def prepare(folder,tag,version,sha,issued_date=None):
     if tag != "v"+version:
         raise ValueError("Tag does not match Cargo.toml")
     changes = catalog.notes(version)
@@ -33,7 +58,7 @@ def prepare(folder,tag,version,sha):
                     stream.seek(-512,2)
                 if stream.read(len(marker))!=marker:
                     raise ValueError("Unexpected installer header")
-    record = catalog.validate(dict(version=version, date=datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
+    record = catalog.validate(dict(version=version, date=issued_date or datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
                                    github=True, commit=sha, files=files, **changes))
     (folder/"SHA256SUMS.txt").write_text(catalog.sums(files))
     (folder/"release.json").write_text(json.dumps(record,ensure_ascii=False,indent=2)+"\n")
@@ -52,6 +77,10 @@ if __name__=="__main__":
         raise SystemExit(f"Expected v{version}, got {args.tag}")
     catalog.notes(version)
     if args.folder:
-        result=prepare(args.folder,args.tag,version,os.environ["GITHUB_SHA"])
+        date=recover(args.folder,version) if version in ISSUED else None
+        result=prepare(args.folder,args.tag,version,os.environ["GITHUB_SHA"],date)
         with open(os.environ["GITHUB_OUTPUT"],"a") as f:
             print("record="+result,file=f)
+    elif os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+            print("issued="+str(version in ISSUED).lower(),file=f)
