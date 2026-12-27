@@ -4,15 +4,15 @@
 
 Редактор презентаций и приложение для показа в зале и на сцене. Оператор, процесс показа и декодеры работают отдельно. Стек — Rust, egui, wgpu, Parley и GStreamer.
 
-## Предварительная сборка 0.2.19
+## Предварительные сборки
 
-[Сайт Ekkya Studio](https://studio.ekkya.ru/) · [Все возможности](https://studio.ekkya.ru/features/) · [Загрузки](https://studio.ekkya.ru/#download) · [Проверка 0.2.19](docs/VERIFICATION-0.2.19.md) · [Выпуск обновлений](docs/STUDIO-RELEASES.md)
+[Сайт Ekkya Studio](https://studio.ekkya.ru/) · [Все возможности](https://studio.ekkya.ru/features/) · [Загрузки](https://studio.ekkya.ru/#download) · [Версии и SHA-256](https://studio.ekkya.ru/releases/) · [Проверка 0.2.19](docs/VERIFICATION-0.2.19.md) · [Выпуск обновлений](docs/STUDIO-RELEASES.md)
 
 | Платформа | Установщик | Особенности |
 |---|---|---|
-| Linux x86_64 | `Ekkya-Studio-0.2.19-Linux-x86_64.run` | Сборка для Arch Linux, графический мастер и консольный режим |
-| Windows x64 | `Ekkya-Studio-0.2.19-Windows-x64.exe` | Установка для текущего пользователя на Windows 10 и новее |
-| macOS 13+ | `Ekkya-Studio-0.2.19-macOS-Universal.dmg` | В образе есть Ekkya Studio Installer для Intel и Apple silicon. Запуск на физическом Mac ожидает проверки |
+| Linux x86_64 | `Ekkya-Studio-<версия>-Linux-x86_64.run` | Сборка для Arch Linux, графический мастер и консольный режим |
+| Windows x64 | `Ekkya-Studio-<версия>-Windows-x64.exe` | Установка для текущего пользователя на Windows 10 и новее |
+| macOS 13+ | `Ekkya-Studio-<версия>-macOS-Universal.dmg` | В образе есть Ekkya Studio Installer для Intel и Apple silicon. Запуск на физическом Mac ожидает проверки |
 
 До обновления остановите показ и закройте редактор. Укажите папку действующей установки. Мастер покажет версию, размер приложения, свободное место и оценку остатка. Для установки той же версии доступна переустановка. Сборка Windows без подписи издателя, у приложения для macOS локальная подпись без Developer ID и нотариального заверения. Это может ограничить запуск.
 
@@ -157,16 +157,18 @@ PRESENTER_GST_PLUGIN_PATH="$PWD/.local/runtime/gstreamer-1.0" ./run.sh
 ## Проверка разработки
 
 ```sh
-cargo test --workspace --all-targets --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo build --workspace --locked
+cargo test --workspace --exclude ekkya-migrator --all-targets --locked
+cargo test -p ekkya-migrator --all-targets --locked
+cargo clippy --workspace --exclude ekkya-migrator --all-targets --locked -- -D warnings
+cargo clippy -p ekkya-migrator --all-targets --locked -- -D warnings
+cargo build --locked --bins
 python3 -m unittest discover -s packaging -p 'test_*.py'
 python3 -m unittest discover -s packaging/linux -p 'test_*.py'
 ```
 
 Для автоматического визуального прогона оператора доступны `--smoke-test --screenshot /absolute/path.png`. Используйте отдельные `--data-dir` и `--port`: прогон открывает собственные Audience/Stage, переключает слайды, сохраняет рабочее пространство и завершает окно оператора. Процесс показа остаётся доступным для проверки и требует отдельного завершения.
 
-CI содержит Linux/macOS native-сборки и явно ограниченную Windows-проверку. Подготовленная CI-конфигурация не означает, что эти задания уже успешно выполнились. Разработка и локальные испытания этого этапа выполняются на Linux.
+[GitHub Actions](https://github.com/arcforgelab/presentation-studio/actions) собирает Studio на Arch Linux, Windows x64 и macOS Universal, а также отдельный Migrator для Windows и macOS. На macOS запускайте тесты этих приложений отдельно, чтобы Cargo не объединял графические функции eframe. [Как выпустить версию](docs/STUDIO-RELEASES.md).
 
 ## Материалы для точной приёмки
 

@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: native-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -149,8 +149,11 @@ jobs:
           rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
           rustup override set stable
           bash packaging/ci/sdk.sh macos
-      - name: Test the native workspace
-        run: DYLD_LIBRARY_PATH="$GST_PREFIX/lib" cargo test --locked --workspace --all-targets
+      - name: Test Studio (wgpu) and Migrator (glow) with their own eframe features
+        run: |
+          # Enabling glow for the whole workspace changes eframe::App::on_exit.
+          DYLD_LIBRARY_PATH="$GST_PREFIX/lib" cargo test --locked --workspace --exclude ekkya-migrator --all-targets
+          cargo test --locked -p ekkya-migrator --all-targets
       - name: Build both architectures, verify ad hoc signatures and reopen the DMG
         run: |
           cargo build --locked --release --bins --target aarch64-apple-darwin --target x86_64-apple-darwin

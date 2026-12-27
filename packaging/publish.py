@@ -48,6 +48,36 @@ def sign(key,release):
     return {"release":release,"signature":base64.b64encode(sig).decode("ascii")}
 
 
+def render_website(public,existing,version):
+    src=ROOT/"website"
+    for folder in ("assets","connect","features"):
+        (public/folder).mkdir(parents=True)
+    values={"VERSION":version}
+    current=next(r for r in existing if r["version"]==version)
+    sizes={f["file"]:catalog.size(f["bytes"]) for f in current["files"]}
+    for platform,name in zip(PLATFORMS,catalog.names(version)):
+        values["URL_"+platform.upper()]=SITE+catalog.link(version,name)
+        values["SIZE_"+platform.upper()]=sizes[name]
+    latest=max((r for r in existing if any(catalog.identity(f["file"])=="Migrator" for f in r["files"])),
+               key=lambda r:catalog.semver(r["version"]))
+    values["MIGRATOR"]=latest["version"]
+    sizes={f["file"]:catalog.size(f["bytes"]) for f in latest["files"]}
+    for field,name in zip(("EXE","WIN","MAC"),catalog.names(latest["version"],"Migrator")):
+        values["MIGRATOR_"+field]=sizes[name]
+    catalog.render(public/"releases",existing,version,latest["version"])
+    for name in ("index.html", *SITE_FILES):
+        resource=src/name
+        if resource.is_symlink() or resource.resolve()!=resource or not resource.is_file() or not resource.stat().st_size:raise ValueError(name)
+        if resource.suffix==".html":
+            html=resource.read_text()
+            for field,value in values.items():
+                html=html.replace("{{"+field+"}}",value)
+            if "{{" in html or "}}" in html:raise ValueError("Unresolved release fields in "+name)
+            (public/name).write_text(html)
+        else:
+            shutil.copyfile(resource,public/name)
+
+
 def build(artifacts,output,key,*,record=None,previous=None):
     version=record["version"] if record else VERSION
     existing=catalog.history(previous)
@@ -63,10 +93,8 @@ def build(artifacts,output,key,*,record=None,previous=None):
         public=root/"current"
         updates=public/"api/v1/updates"
         packages=root/"downloads"/version
-        for folder in (updates,packages,public/"assets",public/"connect",public/"features"):
+        for folder in (updates,packages):
             folder.mkdir(parents=True)
-        src=ROOT/"website"
-        values={"VERSION":version}
         checksums=[]
         files=[]
         for os,suffix in PLATFORMS.items():
@@ -86,8 +114,6 @@ def build(artifacts,output,key,*,record=None,previous=None):
             n=(packages/name).stat().st_size
             files.append(dict(platform=os,file=name,url=url,bytes=n,sha256=checksum))
             checksums.append(f"{checksum}  {name}")
-            values["URL_"+os.upper()]=url
-            values["SIZE_"+os.upper()]=f"{n/1048576:.1f} МиБ".replace('.',',')
         listed=[{k:item[k] for k in ("file","sha256","bytes")} for item in files]
         more=catalog.names(version,"Migrator")
         if any((artifacts/name).exists() for name in more):
@@ -106,28 +132,11 @@ def build(artifacts,output,key,*,record=None,previous=None):
         if record["files"]!=listed:
             raise ValueError("Release record does not match the downloaded files")
         existing.append(catalog.validate(record))
-        latest=max((r for r in existing if any(catalog.identity(f["file"])=="Migrator" for f in r["files"])),
-                   key=lambda r:catalog.semver(r["version"]))
-        values["MIGRATOR"]=latest["version"]
-        sizes={f["file"]:catalog.size(f["bytes"]) for f in latest["files"]}
-        for field,name in zip(("EXE","WIN","MAC"),catalog.names(latest["version"],"Migrator")):
-            values["MIGRATOR_"+field]=sizes[name]
-        catalog.render(public/"releases",existing,version,latest["version"])
         for channel,filename in (("stable","latest.json"),("beta","beta.json")):
             envelope=sign(key,dict(product=ID,version=version,channel=channel,packages=files))
             (updates/filename).write_text(json.dumps(envelope,ensure_ascii=False,indent=2)+"\n")
         (updates/"SHA256SUMS.txt").write_text("\n".join(checksums)+"\n")
-        for name in ("index.html", *SITE_FILES):
-            resource=src/name
-            if resource.is_symlink() or resource.resolve()!=resource or not resource.is_file() or not resource.stat().st_size:raise ValueError(name)
-            if resource.suffix==".html":
-                html=resource.read_text()
-                for field,value in values.items():
-                    html=html.replace("{{"+field+"}}",value)
-                if "{{" in html or "}}" in html:raise ValueError("Unresolved release fields in "+name)
-                (public/name).write_text(html)
-            else:
-                shutil.copyfile(resource,public/name)
+        render_website(public, existing, version)
         root.rename(output)
         print(*checksums,sep="\n")
 

@@ -29,7 +29,7 @@ if [[ "$presenter_missing" == true || "${PRESENTER_REBUILD:-0}" == 1 ]]; then
         printf '%s\n' 'Rust/Cargo is required to build missing binaries. See packaging/README.md.' >&2
         exit 1
     fi
-    cargo build --locked --workspace --bins "${presenter_cargo_profile[@]}"
+    cargo build --locked --bins "${presenter_cargo_profile[@]}"
 fi
 for presenter_binary in presenter presenter-runtime presenter-media-worker; do
     if [[ ! -x "$presenter_bin_dir/$presenter_binary" ]]; then

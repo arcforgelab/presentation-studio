@@ -94,7 +94,7 @@ Homebrew's current `gstreamer` formula includes the previously separate plugin f
 
 ## Launching and rebuilding
 
-From the repository root, `./run.sh` or `./run.ps1` builds all workspace binaries if any of the three required executables is missing, then starts the operator. All application arguments are forwarded unchanged. Existing executables are reused; after source changes, set `PRESENTER_REBUILD=1` or run `cargo build --locked --workspace --bins` explicitly.
+From the repository root, `./run.sh` or `./run.ps1` builds Studio if any of the three required executables is missing, then starts the operator. All application arguments are forwarded unchanged. Existing executables are reused. To build Studio after source changes, run `cargo build --locked --bins` explicitly. Build the standalone wizard with `cargo build --locked -p ekkya-migrator`. On macOS the two applications use different eframe backends, so build and test them with separate Cargo commands.
 
 `PRESENTER_PROFILE=release` selects release binaries and adds `--release` when a build is needed. The default profile is `debug`. Both launchers honor `CARGO_TARGET_DIR`. They are native development launchers; cross-compiled target directories should be launched on the matching target machine.
 
@@ -103,7 +103,7 @@ From the repository root, `./run.sh` or `./run.ps1` builds all workspace binarie
 Build on the target OS, then assemble the existing binaries. The packaging tool refuses an existing destination and reports missing binaries before creating a bundle.
 
 ```sh
-cargo build --locked --workspace --bins
+cargo build --locked --bins
 python3 packaging/collect_notices.py --output artifacts/dependency-notices
 python3 packaging/bundle.py --bin-dir target/debug \
   --notices artifacts/dependency-notices \

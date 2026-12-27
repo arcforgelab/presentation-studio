@@ -7,14 +7,21 @@
 - Работайте из корневого каталога проекта. Нужны [зависимости разработчика](README.md), Rust, Python 3.11 или новее и подходящий GStreamer SDK.
 - Для каждой сборки указывайте новые каталоги вывода. Сборщики отклоняют существующие файлы результатов. Версия берётся из `workspace.package.version` в `Cargo.toml`.
 - Примеры команд используют синтаксис Bash. Для PowerShell задайте свои пути и используйте однострочные команды Python.
-- Прогоните `cargo test --workspace --all-targets --locked` и `python3 -m unittest discover -s packaging -p 'test*.py'`. Тесты комплектации Linux находятся в `packaging/linux`.
+- Прогоните `cargo test --locked --workspace --exclude ekkya-migrator --all-targets` и `cargo test --locked -p ekkya-migrator --all-targets` отдельно. На macOS при совместной сборке Cargo объединяет настройки графических библиотек Studio (wgpu) и Migrator (glow), из-за чего меняется сигнатура `eframe::App::on_exit`.
+- На Linux запустите `python3 -m unittest discover -s packaging -p 'test*.py'` и `python3 -m unittest discover -s packaging/linux -p 'test*.py'`.
+
+Перед сборкой определите номер версии для имени установщика.
+
+```sh
+version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+```
 
 ## Linux x86_64
 
 Для каждой системы необходимо проверить совместимость glibc и графических драйверов. Сборка для Arch Linux не гарантирует запуск с более старыми библиотеками. Путь к сканеру и каталогу плагинов можно уточнить по локальной установке GStreamer.
 
 ```sh
-cargo build --release --locked --workspace --bins
+cargo build --release --locked --bins
 python3 packaging/collect_notices.py --target x86_64-unknown-linux-gnu --output artifacts/notices-linux
 python3 packaging/linux/collect_runtime.py \
   --worker target/release/presenter-media-worker \
@@ -25,8 +32,8 @@ python3 packaging/bundle.py --platform linux --bin-dir target/release \
   --output artifacts/app-linux
 cp packaging/linux/wizard.py artifacts/app-linux/wizard.py
 python3 packaging/linux/build.py --source artifacts/app-linux \
-  --output artifacts/Ekkya-Studio-0.2.20-Linux-x86_64.run
-artifacts/Ekkya-Studio-0.2.20-Linux-x86_64.run --check
+  --output artifacts/Ekkya-Studio-${version}-Linux-x86_64.run
+artifacts/Ekkya-Studio-${version}-Linux-x86_64.run --check
 ```
 
 Сборщик проверяет ELF, файлы запуска и медиадвижок. Для дополнительного проверенного набора используйте второй аргумент `--plugin-dir`. Графический мастер запускается через GTK 3 и PyGObject, резервный диалог через KDialog. В консоли поддерживается `--install`. [Установка на ноутбук и запуск](../docs/LINUX-APPLICATION.md).
@@ -36,14 +43,14 @@ artifacts/Ekkya-Studio-0.2.20-Linux-x86_64.run --check
 Для локальной сборки использован 64-разрядный MinGW. В `WIN_GST` укажите корень соответствующего GStreamer runtime с каталогами `bin`, `lib` и `libexec`. В `WIN_LICENSES` укажите каталог лицензий из пакета разработки той же версии. Нужны `llvm-readobj`, NSIS 3 с Unicode и при использовании `--strip-windows` утилита `llvm-strip` либо `x86_64-w64-mingw32-strip`. При кросс-компиляции заранее настройте целевой компоновщик и пути pkg-config к SDK.
 
 ```sh
-cargo build --target x86_64-pc-windows-gnu --locked --release --workspace --bins
+cargo build --target x86_64-pc-windows-gnu --locked --release --bins
 python3 packaging/collect_notices.py --target x86_64-pc-windows-gnu --output artifacts/notices-win
 python3 packaging/native_runtime.py --platform windows \
   --bin-dir target/x86_64-pc-windows-gnu/release --prefix "$WIN_GST" \
   --notices artifacts/notices-win --licenses "$WIN_LICENSES" --strip-windows \
   --output artifacts/app-win
 python3 packaging/windows/build.py --source artifacts/app-win \
-  --output artifacts/Ekkya-Studio-0.2.20-Windows-x64.exe
+  --output artifacts/Ekkya-Studio-${version}-Windows-x64.exe
 ```
 
 Мастер показывает выбранную папку, установленную версию и расчёт свободного места. При обновлении выбирает путь из регистрации установленной программы. Путь можно изменить. В тихом режиме последним параметром передайте `/D=C:\Apps\Ekkya Studio`. Установка выполняется для текущего пользователя. Дождитесь окончания мероприятия. Если идёт запись, завершите её и убедитесь, что файл сохранён. Затем выберите «Статус» → «…» → «Остановить показ» и закройте редактор. Если процесс показа не запустился, достаточно закрыть редактор. Обычное закрытие окна редактора сохраняет работающий показ в фоне.
@@ -69,19 +76,32 @@ python scripts/verify_windows_startup.py --operator "$env:LOCALAPPDATA\Programs\
 Для сборки нужны macOS SDK, обе цели Rust, GStreamer Universal, clang, lipo и otool. На Mac используются codesign и hdiutil. Для кросс-сборки нужны LLVM, rcodesign, mkfs.hfsplus, fsck.hfsplus и утилиты dmg и hfsplus из [сборки Mozilla](https://github.com/mozilla/libdmg-hfsplus). Укажите компиляторы в `CC_x86_64_apple_darwin` и `CC_aarch64_apple_darwin`. Для уведомлений включите зависимости обеих архитектур.
 
 ```sh
-cargo build --locked --release --workspace --bins --target aarch64-apple-darwin --target x86_64-apple-darwin
+cargo build --locked --release --bins --target aarch64-apple-darwin --target x86_64-apple-darwin
 mkdir -p artifacts/universal
 for program in presenter presenter-runtime presenter-media-worker
 do
   lipo -create "target/aarch64-apple-darwin/release/$program" "target/x86_64-apple-darwin/release/$program" -output "artifacts/universal/$program"
   chmod +x "artifacts/universal/$program"
 done
-python3 packaging/collect_notices.py --output artifacts/notices-mac
+python3 packaging/collect_notices.py --target x86_64-apple-darwin --target aarch64-apple-darwin --output artifacts/notices-mac
 python3 packaging/native_runtime.py --platform macos --bin-dir artifacts/universal --prefix "$MAC_GST" --licenses "$MAC_LICENSES" --notices artifacts/notices-mac --output artifacts/app-mac
-python3 packaging/macos/dmg.py --source artifacts/app-mac --output artifacts/Ekkya-Studio-0.2.20-macOS-Universal.dmg
+python3 packaging/macos/dmg.py --source artifacts/app-mac --output artifacts/Ekkya-Studio-${version}-macOS-Universal.dmg
 ```
 
 Прежний генератор PKG оставлен для воспроизведения старых сборок. На сайте публикуется DMG.
+
+## Ekkya Migrator
+
+Для каждого варианта запустите соответствующие команды после сбора лицензий Studio для тех же архитектур. Мастер Windows выпускается в виде EXE и ZIP с инструкцией, мастер macOS — в виде ZIP с универсальным приложением и инструкцией. Сборщик проверяет архивы и сохраняет контрольные суммы в каждом каталоге.
+
+```sh
+cargo build --locked --release -p ekkya-migrator --target x86_64-pc-windows-gnu
+python3 packaging/migrator.py --windows target/x86_64-pc-windows-gnu/release/ekkya-migrator.exe \
+  --output artifacts/migrator-win
+
+cargo build --locked --release -p ekkya-migrator --target aarch64-apple-darwin --target x86_64-apple-darwin
+python3 packaging/migrator.py --mac-target target --output artifacts/migrator-mac
+```
 
 ## Публикация
 
