@@ -73,10 +73,6 @@ jobs:
 
   windows:
     name: Windows x64 / Studio and Migrator (MinGW)
-    env:
-      # The Ubuntu toolchain's msvcrt import library lacks C99 math functions.
-      # Resolve those final imports from Windows 10's Universal CRT.
-      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: '-C link-arg=-lucrtbase'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -92,6 +88,13 @@ jobs:
           sudo apt-get install --no-install-recommends -y g++-mingw-w64-x86-64 llvm nsis msitools pkg-config
           rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
           rustup override set stable
+          # Select the same CRT as the Windows 10+ MinGW distribution used for
+          # local releases. Mixing the old msvcrt startup and ucrtbase aborts on exit.
+          ucrt=$(x86_64-w64-mingw32-gcc -print-file-name=libucrt.a)
+          test -f "$ucrt"
+          mkdir "$RUNNER_TEMP/ucrt"
+          ln -s "$ucrt" "$RUNNER_TEMP/ucrt/libmsvcrt.a"
+          echo "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-L native=$RUNNER_TEMP/ucrt" >> "$GITHUB_ENV"
           bash packaging/ci/sdk.sh windows
       - name: Build both applications with the complete media worker
         run: |
@@ -107,7 +110,7 @@ jobs:
           retention-days: 14
 
   windows-test:
-    name: Windows 2025 / MSVC tests and packaged media startup
+    name: Windows 2025 / installer and packaged media startup
     needs: windows
     runs-on: windows-2025
     timeout-minutes: 60
@@ -123,7 +126,10 @@ jobs:
         shell: pwsh
         run: |
           function Invoke-CheckedProgram([string]$File, [string]$Arguments) {
-            $result = Start-Process -FilePath $File -ArgumentList $Arguments -Wait -PassThru
+            $out = Join-Path $env:RUNNER_TEMP 'stdout.log'
+            $err = Join-Path $env:RUNNER_TEMP 'stderr.log'
+            $result = Start-Process -FilePath $File -ArgumentList $Arguments -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            Get-Content $out, $err
             if ($result.ExitCode -ne 0) { throw "$File exited with $($result.ExitCode)" }
           }
           $dest = Join-Path $env:RUNNER_TEMP 'Ekkya Studio'
@@ -137,6 +143,14 @@ jobs:
             throw 'Migrator ZIP and EXE do not match'
           }
           Invoke-CheckedProgram $migrator.FullName '--version'
+  windows-msvc:
+    name: Windows 2025 / MSVC workspace tests
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - name: Verify PowerShell launcher and run portable workspace tests
         shell: pwsh
         run: |
@@ -172,6 +186,9 @@ jobs:
           bash packaging/ci/sdk.sh macos
       - name: Test Studio (wgpu) and Migrator (glow) with their own eframe features
         run: |
+          # /var is a symlink on macOS. Configuration imports intentionally
+          # reject symlink ancestors, including the parent of a temporary fixture.
+          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
           # Enabling glow for the whole workspace changes eframe::App::on_exit.
           DYLD_LIBRARY_PATH="$GST_PREFIX/lib" cargo test --locked --workspace --exclude ekkya-migrator --all-targets
           cargo test --locked -p ekkya-migrator --all-targets
