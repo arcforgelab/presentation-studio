@@ -2,11 +2,14 @@
 # Provision matching runtime/development SDKs in ephemeral Actions runners.
 set -euo pipefail
 cd "${RUNNER_TEMP:?}"
-mkdir studio-gstreamer
+mkdir -p studio-gstreamer
 cd studio-gstreamer
 
 fetch() {
     local file=${1##*/}
+    if [[ -f "$file" ]] && printf '%s  %s\n' "$2" "$file" | shasum -a 256 -c -; then
+        return
+    fi
     curl --fail --location --silent --show-error --retry 4 --connect-timeout 30 \
         --proto '=https' --proto-redir '=https' "https://gstreamer.freedesktop.org/data/pkg/$1" -o "$file"
     printf '%s  %s\n' "$2" "$file" | shasum -a 256 -c -

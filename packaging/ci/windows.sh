@@ -3,11 +3,11 @@
 # Ubuntu's older msvcrt toolchain here also produces PE files but their pseudo
 # relocations can overflow when the Windows loader maps dependent DLLs.
 set -euo pipefail
-triple=x86_64-pc-windows-gnu
 : "${CARGO_HOME:=$HOME/.cargo}"
 rust=$(rustc --print sysroot)
 export CARGO_HOME
-cargo fetch --locked --target "$triple"
+# Cargo resolves build scripts and metadata for the host as well as the target.
+cargo fetch --locked
 docker run --rm \
     --mount "type=bind,src=$GITHUB_WORKSPACE,dst=$GITHUB_WORKSPACE" \
     --mount "type=bind,src=$RUNNER_TEMP/studio-gstreamer,dst=$RUNNER_TEMP/studio-gstreamer,readonly" \
