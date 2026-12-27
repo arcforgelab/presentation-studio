@@ -1,0 +1,104 @@
+name: Publish Ekkya Studio
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Check release tag and changelog
+    if: github.repository == 'arcforgelab/presentation-studio' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          python3 packaging/github_release.py "$GITHUB_REF_NAME"
+
+  native:
+    needs: version
+    uses: ./.github/workflows/native-builds.yml
+
+  assemble:
+    name: Verify packages and export source
+    runs-on: ubuntu-24.04
+    needs: native
+    outputs:
+      record: ${{ steps.verify.outputs.record }}
+      archive: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: native-*
+          path: artifacts/release/files
+          merge-multiple: true
+      - id: verify
+        run: |
+          files=artifacts/release/files
+          python3 scripts/package_source.py --output "$files/Ekkya-Studio-${GITHUB_REF_NAME#v}-Source.zip"
+          python3 packaging/github_release.py "$GITHUB_REF_NAME" --folder "$files"
+          (cd "$files" && sha256sum --check SHA256SUMS.txt)
+      - id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: release-${{ github.run_attempt }}
+          path: artifacts/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    name: Publish validated record ${{ needs.assemble.outputs.record }}
+    needs: assemble
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          artifact-ids: ${{ needs.assemble.outputs.archive }}
+          path: release
+          merge-multiple: true
+      - name: Create a draft, upload the complete set, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RECORD: ${{ needs.assemble.outputs.record }}
+        run: |
+          set -euo pipefail
+          cd release/files
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "$RECORD  release.json" | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+          tag="$GITHUB_REF_NAME"
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
+            test "$draft" = true || { echo 'A published release is immutable.'; exit 1; }
+            gh release edit "$tag" --notes-file ../notes.md
+            gh release upload "$tag" ./* --clobber
+          else
+            gh release create "$tag" --verify-tag --draft --prerelease --title "Ekkya Studio ${tag#v}" --notes-file ../notes.md ./*
+          fi
+          gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\")" > ../remote.json
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          actual = {a['name']: a['digest'] for a in json.load(open('../remote.json'))['assets']}
+          expected = {p.name: 'sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest() for p in pathlib.Path('.').iterdir()}
+          if actual != expected:
+              raise SystemExit('Remote assets differ, leaving release in draft')
+          PY
+          gh release edit "$tag" --draft=false --prerelease

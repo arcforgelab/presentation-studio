@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Stage the public Studio release. Never traverse the operator's library or QA tree."""
 import argparse
+import datetime
+import sys
 import base64
 import hashlib
 import json
@@ -11,12 +13,14 @@ import tempfile
 import tomllib
 
 ROOT=Path(__file__).resolve().parents[1]
-SITE="https://studio.ekkya.ru"
+sys.path.insert(0,str(ROOT/"packaging"))
+import catalog
+SITE=catalog.SITE
 ID="ru.ekkya.Studio"
 VERSION=tomllib.loads((ROOT/"Cargo.toml").read_text())["workspace"]["package"]["version"]
-PLATFORMS={"windows":"Windows-x64.exe","macos":"macOS-Universal.dmg","linux":"Linux-x86_64.run"}
+PLATFORMS=catalog.PLATFORMS
 ASSETS=(
-    "studio.css","studio.js","connect.js","profile.js","download.js","features.css","features.js",
+    "releases.css","releases.js","studio.css","studio.js","connect.js","profile.js","download.js","features.css","features.js",
     "daybreak.jpg","tide.jpg","aurora.jpg","logo.svg","wave.webp","inter-latin.woff2","inter-cyrillic.woff2","inter-license.txt",
     "show.webp","bible.webp","style.webp","stage.webp","edit.webp","song.webp",
     "automation.webp","capture.webp","looks.webp","screens.webp","timers.webp",
@@ -44,7 +48,11 @@ def sign(key,release):
     return {"release":release,"signature":base64.b64encode(sig).decode("ascii")}
 
 
-def build(artifacts,output,key):
+def build(artifacts,output,key,*,record=None,previous=None):
+    version=record["version"] if record else VERSION
+    existing=catalog.history(previous)
+    if any(catalog.semver(item["version"]) >= catalog.semver(version) for item in existing):
+        raise ValueError("An existing release cannot be replaced")
     if output.exists():
         raise FileExistsError(output)
     if not key.is_file() or key.is_symlink() or (key.stat().st_mode&0o077):
@@ -54,16 +62,15 @@ def build(artifacts,output,key):
         root=Path(temp)/"stage"
         public=root/"current"
         updates=public/"api/v1/updates"
-        packages=root/"downloads"/VERSION
+        packages=root/"downloads"/version
         for folder in (updates,packages,public/"assets",public/"connect",public/"features"):
             folder.mkdir(parents=True)
         src=ROOT/"website"
-        values={"VERSION":VERSION, "MIGRATOR":"0.2.20","MIGRATOR_EXE":"27,2 МиБ",
-                "MIGRATOR_WIN":"11,5 МиБ","MIGRATOR_MAC":"10,8 МиБ"}
+        values={"VERSION":version}
         checksums=[]
         files=[]
         for os,suffix in PLATFORMS.items():
-            name=f"Ekkya-Studio-{VERSION}-{suffix}"
+            name=f"Ekkya-Studio-{version}-{suffix}"
             item=artifacts/name
             if item.is_symlink() or not item.is_file() or item.stat().st_size<1_000_000:
                 raise ValueError(f"Missing final installer {item.name}")
@@ -75,14 +82,39 @@ def build(artifacts,output,key):
                     if f.read(4)!=b"koly":raise ValueError(name)
             shutil.copyfile(item,packages/name)
             checksum=digest(packages/name)
-            url=f"{SITE}/api/v1/updates/download/{VERSION}/{name}"
+            url=f"{SITE}/api/v1/updates/download/{version}/{name}"
             n=(packages/name).stat().st_size
             files.append(dict(platform=os,file=name,url=url,bytes=n,sha256=checksum))
             checksums.append(f"{checksum}  {name}")
             values["URL_"+os.upper()]=url
             values["SIZE_"+os.upper()]=f"{n/1048576:.1f} МиБ".replace('.',',')
+        listed=[{k:item[k] for k in ("file","sha256","bytes")} for item in files]
+        more=catalog.names(version,"Migrator")
+        if any((artifacts/name).exists() for name in more):
+            target=root/"migrator"/version
+            target.mkdir(parents=True)
+            for name in more:
+                listed.append(catalog.info(artifacts/name))
+                shutil.copyfile(artifacts/name,target/name)
+            (target/"SHA256SUMS.txt").write_text(catalog.sums(listed[-3:]))
+        source=f"Ekkya-Studio-{version}-Source.zip"
+        if (artifacts/source).exists():
+            listed.append(catalog.info(artifacts/source))
+            shutil.copyfile(artifacts/source,packages/source)
+        if record is None:
+            record=dict(version=version,date=datetime.date.today().isoformat(),files=listed,**catalog.notes(version))
+        if record["files"]!=listed:
+            raise ValueError("Release record does not match the downloaded files")
+        existing.append(catalog.validate(record))
+        latest=max((r for r in existing if any(catalog.identity(f["file"])=="Migrator" for f in r["files"])),
+                   key=lambda r:catalog.semver(r["version"]))
+        values["MIGRATOR"]=latest["version"]
+        sizes={f["file"]:catalog.size(f["bytes"]) for f in latest["files"]}
+        for field,name in zip(("EXE","WIN","MAC"),catalog.names(latest["version"],"Migrator")):
+            values["MIGRATOR_"+field]=sizes[name]
+        catalog.render(public/"releases",existing,version,latest["version"])
         for channel,filename in (("stable","latest.json"),("beta","beta.json")):
-            envelope=sign(key,dict(product=ID,version=VERSION,channel=channel,packages=files))
+            envelope=sign(key,dict(product=ID,version=version,channel=channel,packages=files))
             (updates/filename).write_text(json.dumps(envelope,ensure_ascii=False,indent=2)+"\n")
         (updates/"SHA256SUMS.txt").write_text("\n".join(checksums)+"\n")
         for name in ("index.html", *SITE_FILES):
@@ -104,5 +136,6 @@ if __name__=="__main__":
     parser.add_argument("--artifacts",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--key",type=Path,required=True)
+    parser.add_argument("--history",type=Path,help="Archived release records exported by the previous publication")
     args=parser.parse_args()
-    build(args.artifacts,args.output,args.key)
+    build(args.artifacts,args.output,args.key,previous=args.history)

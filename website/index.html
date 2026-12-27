@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#10092f">
-<title>Ekkya Studio — презентации для зала и сцены</title>
-<meta name="description" content="Редактор слайдов, песни, Библия, видео, экраны зала и сцены, автоматизация, запись и трансляции. Скачайте Ekkya Studio для Windows, macOS и Linux.">
-<meta property="og:title" content="Ekkya Studio — презентации для зала и сцены">
-<meta property="og:description" content="Слайды, Библия, видео и таймеры в одном приложении.">
-<meta property="og:image" content="https://studio.ekkya.ru/assets/show.webp">
+<title>Ekkya Studio — показ на собраниях, конференциях и концертах</title>
+<meta name="description" content="Показывайте презентации и видео на мероприятиях. На экране спикера можно разместить таймер, заметки и следующий слайд. Скачайте Ekkya Studio для Windows, macOS и Linux.">
+<meta property="og:title" content="Ekkya Studio — показ на собраниях, конференциях и концертах">
+<meta property="og:description" content="Слайды, музыка, видео и таймеры в одном приложении.">
+<meta property="og:image" content="https://studio.ekkya.ru/assets/daybreak.jpg">
 <meta property="og:url" content="https://studio.ekkya.ru/">
 <link rel="canonical" href="https://studio.ekkya.ru/">
 <link rel="icon" href="/assets/logo.svg">
@@ -41,7 +41,7 @@
 <div class="pitch">
 <a class="edition" href="/releases/{{VERSION}}/"><span>Studio {{VERSION}}</span> Что нового <svg aria-hidden="true"><use href="#right"/></svg></a>
 <h1>Один пульт<br>для зала <span>и сцены</span></h1>
-<p>Показывайте слова песен, стихи и видео в зале. Выводите следующий слайд, заметки и таймер на монитор ведущего.</p>
+<p>Ведите собрание, конференцию или концерт. Зрители увидят слайды и видео, а спикер — подсказки и время до конца выступления.</p>
 <div class="actions">
 <a class="button primary" id="primary" href="#download"><svg aria-hidden="true"><use id="primary-icon" href="#down"/></svg><span>Выбрать версию</span></a>
 <a id="alternatives" href="#download">Все системы <svg aria-hidden="true"><use href="#right"/></svg></a>
@@ -51,13 +51,13 @@
 <div class="rehearsal" aria-label="Пример вывода на два экрана" role="group">
 <div class="screens" aria-live="polite" aria-atomic="true">
 <div class="hall" data-background="daybreak"><span class="screen-label">Зал</span>
-<strong id="audience">Добро пожаловать</strong><span id="caption">Воскресное служение</span></div>
+<strong id="audience">Добро пожаловать</strong><span id="caption">Открытие конференции</span></div>
 <div class="presenter"><div><span class="screen-label">Сцена</span><b id="time">05:00</b></div>
-<strong id="cue">Пригласить всех в зал</strong><span>Далее <b id="after">Чтение</b></span></div>
+<strong id="cue">Пригласить всех в зал</strong><span>Далее <b id="after">Доклад</b></span></div>
 </div>
 <div class="cues" role="group" aria-label="Переключить пример слайда" hidden>
 <button aria-pressed="true" data-slide="daybreak"><i></i>Начало</button>
-<button aria-pressed="false" data-slide="aurora"><i></i>Чтение</button>
+<button aria-pressed="false" data-slide="aurora"><i></i>Доклад</button>
 <button aria-pressed="false" data-slide="tide"><i></i>Объявления</button>
 </div>
 </div>
@@ -70,8 +70,8 @@
 </div>
 <div class="modes" role="group" aria-label="Интерфейс программы">
 <button data-view="show" data-topic="show" aria-pressed="true">Показ</button>
-<button data-view="bible" data-topic="bible" aria-pressed="false">Библия</button>
-<button data-view="style" data-topic="verse-style" aria-pressed="false">Оформление</button>
+<button data-view="timers" data-topic="messages" aria-pressed="false">Таймеры</button>
+<button data-view="screens" data-topic="screens" aria-pressed="false">Экраны</button>
 <button data-view="stage" data-topic="stage" aria-pressed="false">Сцена</button>
 <button data-view="edit" data-topic="editor" aria-pressed="false">Редактор</button>
 <button data-view="song" data-topic="songs" aria-pressed="false">Песни</button>
@@ -81,8 +81,8 @@
 <figure>
 <button id="enlarge" aria-label="Увеличить снимок интерфейса"><img id="preview" fetchpriority="high" src="/assets/show.webp" width="1906" height="1028" alt="Окно управления показом с библиотекой, слайдами и экраном зала"><span><svg aria-hidden="true"><use href="#expand"/></svg></span></button>
 <figcaption>
-<div aria-live="polite"><h2 id="view-title">Всё служение в одном плейлисте</h2>
-<p id="view-copy">Расположите песни, объявления и видео по порядку. Выбранный слайд появится на экране зала, а на пульте останется видна вся программа.</p>
+<div aria-live="polite"><h2 id="view-title">Вся программа в одном плейлисте</h2>
+<p id="view-copy">Соберите заставку, доклады и видеоролики в порядке выступлений. Выбранный слайд появится на экране зала, а на пульте останется видна вся программа.</p>
 <a class="sums" id="view-more" href="/features/#show">Как это работает <svg aria-hidden="true"><use href="#right"/></svg></a></div>
 <div class="arrows"><button class="prev" aria-label="Предыдущий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button><button class="next" aria-label="Следующий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button></div>
 </figcaption>
@@ -91,10 +91,10 @@
 <section class="plan">
 <div class="wrap split">
 <div class="lead"><a href="https://ekkya.ru/" class="brand"><img src="/assets/logo.svg" alt="" width="32" height="32">Ekkya <svg aria-hidden="true"><use href="#up-right"/></svg></a>
-<h2>Как подготовиться к воскресенью</h2></div>
+<h2>От плана до выхода на сцену</h2></div>
 <div class="sequence">
-<div><h3>Согласуйте план в Ekkya</h3><p>Назначьте музыкантов и техников, выберите версии песен и соберите материалы к репетиции.</p><a href="https://ekkya.ru/" class="sums">Перейти в Ekkya <svg aria-hidden="true"><use href="#up-right"/></svg></a></div>
-<div><h3>Соберите плейлист в Studio</h3><p>Добавьте песни из локальной библиотеки, импортируйте презентацию PowerPoint и проверьте переход к видео. Библиотека хранится на компьютере. Автосинхронизации с планом Ekkya нет.</p><a href="/features/#files" class="sums">Какие файлы можно открыть <svg aria-hidden="true"><use href="#right"/></svg></a></div>
+<div><h3>Согласуйте план в Ekkya</h3><p>Назначьте спикеров и техников, распределите время между докладами и откройте регистрацию для гостей.</p><a href="https://ekkya.ru/" class="sums">Перейти в Ekkya <svg aria-hidden="true"><use href="#up-right"/></svg></a></div>
+<div><h3>Соберите плейлист в Studio</h3><p>Добавьте заставку из локальной библиотеки, импортируйте презентацию PowerPoint и проверьте переход к видео. Библиотека хранится на компьютере. Автосинхронизации с планом Ekkya нет.</p><a href="/features/#files" class="sums">Какие файлы можно открыть <svg aria-hidden="true"><use href="#right"/></svg></a></div>
 <div><h3>Проверьте экраны до начала встречи</h3><p>Откройте тестовую таблицу на проекторе, посмотрите на текст с последнего ряда и убедитесь, что подсказки видны только на сцене.</p><a href="/features/#screens" class="sums">Настроить экраны <svg aria-hidden="true"><use href="#right"/></svg></a></div>
 </div></div></section>
 
@@ -110,7 +110,7 @@
 <a href="/features/#songs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V5l11-2v12M9 9l11-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15.5" rx="3" ry="2.5"/></svg>
 <h3>Песни и аранжировки</h3><p>Разбивка текста, куплеты, припевы и несколько вариантов одной песни.</p></a>
 <a href="/features/#bible"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14M6 9l2 .2m-2 3L8 12.4M16 9l2-.2m-2 3.5 2-.3"/></svg>
-<h3>Библия</h3><p>Поиск по тексту и ссылке, параллельные переводы и выделение слов.</p></a>
+<h3>Параллельные тексты</h3><p>Поиск по тексту, параллельные переводы и выделение слов.</p></a>
 <a href="/features/#media"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 8 6 4-6 4Z"/></svg>
 <h3>Медиа и звук</h3><p>Видео на фоне, отдельный аудиоплейлист и плавные переходы.</p></a>
 <a href="/features/#screens"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15H3V3h14v3"/><rect x="7" y="7" width="15" height="11" rx="1"/><path d="M14.5 18v3M11 21h7"/></svg>
@@ -133,7 +133,7 @@
 <section class="download" id="download">
 <div class="wrap split">
 <div class="lead"><h2>Скачать Ekkya Studio</h2>
-<p>Для показа не нужны аккаунт и интернет. В комплекте есть Синодальный перевод, примеры слайдов и два обучающих видео.</p>
+<p>Для показа не нужны аккаунт и интернет. В комплекте есть примеры слайдов и два обучающих видео.</p>
 <div class="version">Предварительная сборка {{VERSION}}</div>
 <a class="sums" href="/releases/">Все версии и изменения <svg aria-hidden="true"><use href="#right"/></svg></a>
 <a class="sums" href="/api/v1/updates/SHA256SUMS.txt">Контрольные суммы SHA-256 <svg aria-hidden="true"><use href="#up-right"/></svg></a>
@@ -181,7 +181,7 @@
 </div>
 </section>
 <section class="faq wrap split" id="questions">
-<div class="lead"><h2>Перед первым показом</h2><p>Проверьте программу на своём компьютере и подключённых экранах до начала служения.</p></div>
+<div class="lead"><h2>Перед первым показом</h2><p>Перед открытием дверей проверьте показ на компьютере и подключённых экранах.</p></div>
 <div class="answers">
 <details open><summary>Как установить программу?</summary>
 <p><strong>Windows.</strong> Откройте файл .exe и выберите папку. Установщик добавит программу в меню «Пуск».</p>
@@ -191,8 +191,6 @@
 </details>
 <details><summary>Как обновить установленную версию?</summary><p>Завершите показ и закройте редактор. Скачайте новую сборку и запустите установщик. Он определит прежнюю установку и предложит обновить её. Проверьте путь, если вы переносили программу.</p><p>Начиная с версии 0.2.17 проверить версию и скачать установщик можно в разделе «Настройки → Обновления». Программа не перезапускается сама.</p></details>
 <details><summary>Откроются ли мои презентации?</summary><p>В меню «Файл → Импорт» выберите PowerPoint или файлы ProPresenter. Studio переносит поддерживаемые объекты. Перед показом проверьте шрифты, разметку и медиа. Сложные эффекты и служебные команды могут отличаться.</p><a class="sums" href="/features/#files">Форматы и ограничения <svg aria-hidden="true"><use href="#right"/></svg></a></details>
-<details><summary>Как открыть Библию и добавить перевод?</summary><p>Нажмите «Библия» и установите встроенный Синодальный перевод. Для своих файлов выберите «Параметры → Библии → Импортировать перевод». Поддерживаются открытые пакеты .rvbible, OSIS, Zefania XML и JSON. Файлы остаются у вас.</p></details>
-<details><summary>Можно ли показать два перевода рядом?</summary><p>Выберите стих и нажмите «+» рядом с переводом. Отметьте дополнительный перевод, проверьте подписи в предпросмотре и нажмите «Показать». Если номера различаются, проверьте контекст по тексту главы.</p></details>
 <details><summary>Что даёт вход через Ekkya?</summary><p>Вы подключаете свой профиль команды или личный кабинет. Studio получает имя и название организации. Синхронизация библиотеки с облаком не включается. Для подключения откройте «Настройки → Аккаунт» и подтвердите код в Ekkya.</p><a class="sums" href="/connect/">Войти через Ekkya <svg aria-hidden="true"><use href="#right"/></svg></a></details>
 </div>
 </section>

@@ -33,6 +33,7 @@ ALLOWED = {".rs", ".toml", ".wgsl", ".ttf", ".md", ".txt", ".proto", ".py", ".sh
            ".yml", ".ps1", ".nsi", ".ico", ".icns", ".desktop", ".svg", ".plist",
            ".png", ".jpg", ".mp4", ".c", ".html", ".xml", ".textproto", ".orig"}
 SPECIAL = {
+    "packaging/history.json",
     "crates/presenter-runtime/spec/presentation-api.json",
     "crates/presenter-compat/tests/fixtures/schema-basic.pro",
     "crates/presenter-bible/assets/russyn_vpl.txt.gz",
