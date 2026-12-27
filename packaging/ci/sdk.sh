@@ -10,7 +10,7 @@ fetch() {
     if [[ -f "$file" ]] && printf '%s  %s\n' "$2" "$file" | shasum -a 256 -c -; then
         return
     fi
-    curl --fail --location --silent --show-error --retry 4 --connect-timeout 30 \
+    curl --http1.1 --fail --location --silent --show-error --retry 4 --retry-all-errors --connect-timeout 30 \
         --proto '=https' --proto-redir '=https' "https://gstreamer.freedesktop.org/data/pkg/$1" -o "$file"
     printf '%s  %s\n' "$2" "$file" | shasum -a 256 -c -
 }

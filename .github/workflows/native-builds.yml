@@ -89,7 +89,7 @@ jobs:
       - name: Install NSIS, Rust and the GStreamer SDK for MinGW
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y llvm nsis msitools pkg-config
+          sudo apt-get install --no-install-recommends -y llvm binutils-mingw-w64-x86-64 nsis msitools pkg-config
           rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-gnu
           rustup override set 1.100.1
           bash packaging/ci/sdk.sh windows
