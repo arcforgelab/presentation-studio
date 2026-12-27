@@ -82,25 +82,15 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
-      - name: Install MinGW, NSIS and the matching GStreamer SDK
+      - name: Install NSIS, Rust and the GStreamer SDK for MinGW
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y g++-mingw-w64-x86-64 llvm nsis msitools pkg-config
-          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
-          rustup override set stable
-          # Select the same CRT as the Windows 10+ MinGW distribution used for
-          # local releases. Mixing the old msvcrt startup and ucrtbase aborts on exit.
-          ucrt=$(x86_64-w64-mingw32-gcc -print-file-name=libucrt.a)
-          test -f "$ucrt"
-          mkdir "$RUNNER_TEMP/ucrt"
-          ln -s "$ucrt" "$RUNNER_TEMP/ucrt/libmsvcrt.a"
-          echo "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS=-L native=$RUNNER_TEMP/ucrt" >> "$GITHUB_ENV"
+          sudo apt-get install --no-install-recommends -y llvm nsis msitools pkg-config
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-gnu
+          rustup override set 1.100.1
           bash packaging/ci/sdk.sh windows
-      - name: Build both applications with the complete media worker
-        run: |
-          cargo build --locked --release --bins --target x86_64-pc-windows-gnu
-          CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p ekkya-migrator --target x86_64-pc-windows-gnu
-          bash packaging/ci/package.sh windows
+      - name: Build both applications using MinGW-w64 UCRT and the complete media worker
+        run: bash packaging/ci/windows.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: native-windows
