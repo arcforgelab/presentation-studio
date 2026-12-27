@@ -21,6 +21,7 @@ VERSION=tomllib.loads((ROOT/"Cargo.toml").read_text())["workspace"]["package"]["
 PLATFORMS=catalog.PLATFORMS
 ASSETS=(
     "releases.css","releases.js","studio.css","studio.js","connect.js","profile.js","download.js","features.css","features.js",
+    "forum-operator.webp","forum-audience.webp","forum-stage.webp",
     "daybreak.jpg","tide.jpg","aurora.jpg","logo.svg","wave.webp","inter-latin.woff2","inter-cyrillic.woff2","inter-license.txt",
     "show.webp","bible.webp","style.webp","stage.webp","edit.webp","song.webp",
     "automation.webp","capture.webp","looks.webp","screens.webp","timers.webp",

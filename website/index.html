@@ -8,7 +8,10 @@
 <meta name="description" content="Показывайте презентации и видео на мероприятиях. На экране спикера можно разместить таймер, заметки и следующий слайд. Скачайте Ekkya Studio для Windows, macOS и Linux.">
 <meta property="og:title" content="Ekkya Studio — показ на собраниях, конференциях и концертах">
 <meta property="og:description" content="Слайды, музыка, видео и таймеры в одном приложении.">
-<meta property="og:image" content="https://studio.ekkya.ru/assets/daybreak.jpg">
+<meta property="og:image" content="https://studio.ekkya.ru/assets/forum-operator.webp">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:image:alt" content="Пульт Ekkya Studio во время доклада на форуме «Север»">
 <meta property="og:url" content="https://studio.ekkya.ru/">
 <link rel="canonical" href="https://studio.ekkya.ru/">
 <link rel="icon" href="/assets/logo.svg">
@@ -48,42 +51,55 @@
 </div>
 <small>Предварительная сборка · <span id="detail">Windows, macOS и Linux</span></small>
 </div>
-<div class="rehearsal" aria-label="Пример вывода на два экрана" role="group">
-<div class="screens" aria-live="polite" aria-atomic="true">
-<div class="hall" data-background="daybreak"><span class="screen-label">Зал</span>
-<strong id="audience">Добро пожаловать</strong><span id="caption">Открытие конференции</span></div>
-<div class="presenter"><div><span class="screen-label">Сцена</span><b id="time">05:00</b></div>
-<strong id="cue">Пригласить всех в зал</strong><span>Далее <b id="after">Доклад</b></span></div>
-</div>
-<div class="cues" role="group" aria-label="Переключить пример слайда" hidden>
-<button aria-pressed="true" data-slide="daybreak"><i></i>Начало</button>
-<button aria-pressed="false" data-slide="aurora"><i></i>Доклад</button>
-<button aria-pressed="false" data-slide="tide"><i></i>Объявления</button>
-</div>
-</div>
+<figure class="rehearsal" aria-label="Доклад «Город у воды» на форуме «Север»">
+  <a id="forum-open" class="forum-shot" href="/assets/forum-operator.webp" aria-label="Увеличить снимок пульта">
+    <img id="forum-screen" draggable="false" src="/assets/forum-operator.webp" width="1600" height="900" fetchpriority="high" alt="Пульт Ekkya Studio с программой форума «Север», слайдами доклада и таймерами">
+    <span><svg aria-hidden="true"><use href="#expand"/></svg></span>
+  </a>
+  <figcaption class="forum-caption">
+    <div class="outputs" role="group" aria-label="Что видно на каждом экране">
+      <a href="/assets/forum-operator.webp" aria-current="true" data-output="operator"
+         data-caption="Оператор выбирает слайды и следит за временем доклада."
+         data-label="Увеличить снимок пульта">
+        <img src="/assets/forum-operator.webp" width="64" height="36" alt="">Пульт
+      </a>
+      <a href="/assets/forum-audience.webp" data-output="audience"
+         data-caption="Зрители видят только слайд «Город у воды»."
+         data-label="Увеличить снимок экрана зала">
+        <img src="/assets/forum-audience.webp" width="64" height="36" alt="Слайд доклада «Город у воды» с подзаголовком «Как оживить набережную»" aria-hidden="true">Зал
+      </a>
+      <a href="/assets/forum-stage.webp" data-output="stage"
+         data-caption="Спикер видит следующий слайд, таймер и подсказку ведущего."
+         data-label="Увеличить снимок монитора спикера">
+        <img src="/assets/forum-stage.webp" width="64" height="36" alt="На мониторе спикера два слайда, таймер 08:27 и подсказка «Оставьте 5 минут на вопросы»" aria-hidden="true">Сцена
+      </a>
+    </div>
+    <span id="forum-note" aria-live="polite" aria-atomic="true">Оператор выбирает слайды и следит за временем доклада.</span>
+  </figcaption>
+</figure>
 </div>
 </section>
 <section class="showcase wrap" id="features" aria-labelledby="gallery-title">
 <div class="overview-heading">
-<h2 id="gallery-title">За пультом Studio</h2>
+<h2 id="gallery-title">От первого слайда до эфира</h2>
 <a class="sums" href="/features/">Все возможности <svg aria-hidden="true"><use href="#right"/></svg></a>
 </div>
 <div class="modes" role="group" aria-label="Интерфейс программы">
-<button data-view="show" data-topic="show" aria-pressed="true">Показ</button>
+<button data-view="edit" data-topic="editor" aria-pressed="true">Редактор</button>
+<button data-view="show" data-topic="show" aria-pressed="false">Показ</button>
 <button data-view="timers" data-topic="messages" aria-pressed="false">Таймеры</button>
 <button data-view="screens" data-topic="screens" aria-pressed="false">Экраны</button>
 <button data-view="stage" data-topic="stage" aria-pressed="false">Сцена</button>
-<button data-view="edit" data-topic="editor" aria-pressed="false">Редактор</button>
 <button data-view="song" data-topic="songs" aria-pressed="false">Песни</button>
 <button data-view="automation" data-topic="automation" aria-pressed="false">Таймлайн</button>
 <button data-view="capture" data-topic="capture" aria-pressed="false">Эфир</button>
 </div>
 <figure>
-<button id="enlarge" aria-label="Увеличить снимок интерфейса"><img id="preview" fetchpriority="high" src="/assets/show.webp" width="1906" height="1028" alt="Окно управления показом с библиотекой, слайдами и экраном зала"><span><svg aria-hidden="true"><use href="#expand"/></svg></span></button>
+<button id="enlarge" aria-label="Увеличить снимок интерфейса"><img id="preview" loading="lazy" src="/assets/edit.webp" width="1906" height="1028" alt="Редактор Studio с выделенным заголовком городского форума «Север»"><span><svg aria-hidden="true"><use href="#expand"/></svg></span></button>
 <figcaption>
-<div aria-live="polite"><h2 id="view-title">Вся программа в одном плейлисте</h2>
-<p id="view-copy">Соберите заставку, доклады и видеоролики в порядке выступлений. Выбранный слайд появится на экране зала, а на пульте останется видна вся программа.</p>
-<a class="sums" id="view-more" href="/features/#show">Как это работает <svg aria-hidden="true"><use href="#right"/></svg></a></div>
+<div aria-live="polite"><h2 id="view-title">Соберите слайд из отдельных объектов</h2>
+<p id="view-copy">Переместите заголовок, подберите шрифт и добавьте фон. Сохраните оформление как тему, чтобы использовать его на следующих слайдах.</p>
+<a class="sums" id="view-more" href="/features/#editor">Как это работает <svg aria-hidden="true"><use href="#right"/></svg></a></div>
 <div class="arrows"><button class="prev" aria-label="Предыдущий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button><button class="next" aria-label="Следующий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button></div>
 </figcaption>
 </figure>
@@ -199,5 +215,5 @@
 <div><span>Проекты документов</span><a href="https://ekkya.ru/privacy">Конфиденциальность</a><a href="https://ekkya.ru/terms">Условия</a><a href="https://ekkya.ru/cookies">Cookie</a></div>
 <a href="/releases/">Версии</a><a href="https://github.com/arcforgelab/presentation-studio">GitHub</a><a href="https://help.ekkya.ru/">Справка Ekkya <svg aria-hidden="true"><use href="#up-right"/></svg></a></div></footer>
 <dialog id="viewer" aria-label="Снимки Ekkya Studio"><button class="exit" aria-label="Закрыть"><svg aria-hidden="true"><use href="#close"/></svg></button>
-<img alt="" id="large"><div class="arrows"><button class="prev" aria-label="Предыдущий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button><span id="label"></span><button class="next" aria-label="Следующий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button></div></dialog>
+<div id="image-area"><button id="magnify" aria-label="Открыть в исходном размере" aria-pressed="false"><img alt="" id="large" draggable="false"></button></div><div class="arrows"><button class="prev" aria-label="Предыдущий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button><span id="label" aria-live="polite"></span><button class="next" aria-label="Следующий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button></div></dialog>
 </body></html>
