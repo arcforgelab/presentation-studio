@@ -1,20 +1,21 @@
-Presentation Studio — unsigned development build
+Ekkya Studio — unsigned development build
 
-This package contains the operator, independent output runtime, and media worker.
-It is not a commercially qualified release. Linux packages may include a verified
-media runtime matching the assembly host; check bundle-manifest.json and runtime/.
-Otherwise GStreamer and codec plugins remain external dependencies. GPU drivers,
-the host C library and the desktop/audio services remain external dependencies. Build-platform paths can remain in native dynamic-library
-references; use a compatible development machine with the same dependencies.
+Help → Training Videos opens two local walkthroughs with Russian captions.
+Use Window → New Windowed Output to open the audience and stage separately.
+File → Print opens a local preview. Choose Print or save PDF in your browser.
 
-Linux: run ./install.sh to add the application to your menu and Desktop without
-administrator privileges, or run ./launch.sh from the extracted directory. The
-installer preserves documents and prior program releases. Russian instructions
-are in УСТАНОВКА.txt.
-Windows: run presenter.exe after configuring the matching GStreamer installation.
-macOS: the .app is an unsigned development wrapper; it has no bundled GStreamer
-framework, no notarization, and no tested minimum macOS/architecture matrix.
-The executable can also be started from Contents/MacOS/presenter in a terminal.
+Ekkya Studio contains the operator, the independent output runtime and the
+media worker. The package manifest records whether the media libraries and
+plugins are bundled. The supported Linux packages use the host graphics
+drivers, system C library, desktop session and audio server.
+
+On Linux start the installed Ekkya Studio entry or use ./launch.sh from the
+extracted directory. The installer works without administrator privileges.
+On Windows start Ekkya Studio from the Start menu or presenter.exe in the
+installation directory. The installer adds no permanent system PATH entries.
+On macOS open Ekkya Studio.app in Applications. This development build has
+no Apple Developer ID or notarization. Trust settings on the target Mac may
+prevent installation or launch. Windows packages lack Authenticode signing.
 
 Closing the operator leaves the output process and its current show running.
 End output explicitly from the application's controls before finishing a session.

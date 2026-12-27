@@ -2,11 +2,16 @@
 //! Compatibility is based on unofficial, pinned 21.4 schemas; native-app acceptance is still required.
 mod archive;
 mod bundle;
+mod legacy;
 pub use bundle::{ExportBundleReport, export_bundle};
+pub use legacy::export_legacy_directory;
+mod native_builds;
+mod native_effects;
 mod native_media;
 mod playlist;
 mod rtf;
 mod rtf_styles;
+mod structure;
 mod theme;
 mod workspace;
 pub use playlist::{
@@ -14,12 +19,15 @@ pub use playlist::{
     ProPlaylistDocument,
 };
 pub use theme::{NativeKind, export_theme};
-pub use workspace::import_workspace_with_assets;
+pub use workspace::{
+    MediaIndex, WorkspaceMigration, import_workspace_for_migration, import_workspace_with_assets,
+};
 pub mod wire;
 pub use archive::{ImportReport, import_path, import_path_with_assets};
 use presenter_core::{
-    Arrangement, Color, ObjectContent, Presentation, Rect, RichText, ShapeKind, Slide, SlideObject,
-    TextAlign, TextCapitalization, TextFit, TextInsets, TextVerticalAlign, new_id,
+    Arrangement, Color, ObjectAppearance, ObjectContent, Presentation, Rect, RichText, ShapeKind,
+    Slide, SlideBehavior, SlideObject, TextAlign, TextCapitalization, TextFit, TextInsets,
+    TextVerticalAlign, new_id,
 };
 use std::collections::HashMap;
 use wire::Message;
@@ -27,7 +35,7 @@ use wire::Message;
 pub type Result<T> = std::result::Result<T, CompatError>;
 #[derive(Debug, thiserror::Error)]
 pub enum CompatError {
-    #[error("Malformed ProPresenter data: {0}")]
+    #[error("Malformed presentation data: {0}")]
     Malformed(String),
     #[error("Unsupported native operation: {0}")]
     Unsupported(String),
@@ -150,7 +158,7 @@ impl ProDocument {
         if message.text(3).is_empty() && message.field(13).is_none() {
             return Err(CompatError::Malformed("not a Presentation protobuf".into()));
         }
-        let mut warnings=vec!["Native compatibility is based on unofficial 21.4 schemas; verify the exported document in ProPresenter before live use.".into()];
+        let mut warnings=vec!["The exporter uses version 21.4 schemas. Check the document in the source application before a live event.".into()];
         let mut group_by_cue = HashMap::new();
         let mut group_names = HashMap::new();
         for f in message.all(12) {
@@ -196,16 +204,15 @@ impl ProDocument {
                 let base = ps.child(1)?;
                 let size = base.child(6)?;
                 let mut objects = vec![];
+                let build_order = native_builds::read_order(&base);
                 let mut elements = vec![];
                 for (ei, ef) in base.all(1).enumerate() {
                     let wrapper = Message::parse(&ef.value)?;
                     let element = wrapper.child(1)?;
-                    if [10, 11, 12, 14, 15]
-                        .iter()
-                        .any(|n| element.field(*n).is_some())
-                        || element.double(5, 1.) != 1.
+                    if [10, 11, 12, 14].iter().any(|n| element.field(*n).is_some())
+                        || element.uint(15) > 3
                     {
-                        warnings.push(format!("Slide {}: graphics effects, flip, stroke, text mask or opacity may be approximated in preview; native source is retained.",cue.text(2)));
+                        warnings.push(format!("Slide {}: graphics effects, unknown flip, stroke or text mask may be approximated in preview; native source is retained.",cue.text(2)));
                     }
                     let bounds = element.child(3)?;
                     let point = bounds.child(1)?;
@@ -242,10 +249,12 @@ impl ProDocument {
                         let align = match attrs.child(6)?.uint(1) {
                             1 => TextAlign::Right,
                             2 => TextAlign::Center,
+                            3 => TextAlign::Justify,
                             _ => TextAlign::Left,
                         };
                         let mut rich = RichText {
                             text: plain,
+                            effects: native_effects::decode(&t, &attrs),
                             font_family: {
                                 let f = font.text(9);
                                 if f.is_empty() {
@@ -270,10 +279,11 @@ impl ProDocument {
                                 2 => TextVerticalAlign::Bottom,
                                 _ => TextVerticalAlign::Middle,
                             },
-                            capitalization: if attrs.uint(2) == 1 {
-                                TextCapitalization::AllCaps
-                            } else {
-                                TextCapitalization::None
+                            capitalization: match attrs.uint(2) {
+                                1 => TextCapitalization::AllCaps,
+                                3 => TextCapitalization::TitleCase,
+                                4 => TextCapitalization::StartCase,
+                                _ => TextCapitalization::None,
                             },
                             insets: {
                                 let margins = t.child(8)?;
@@ -295,8 +305,12 @@ impl ProDocument {
                         if !matches!(t.uint(7), 0 | 2 | 3 | 4) {
                             warnings.push(format!("Slide {}: native text scale behavior {} is retained in source; adjusting container height and unknown scale modes are not implemented.",cue.text(2),t.uint(7)));
                         }
-                        if attrs.uint(2) > 1 {
-                            warnings.push(format!("Slide {}: native capitalization {} remains in the source; only All Caps is projected.", cue.text(2), attrs.uint(2)));
+                        if !matches!(attrs.uint(2), 0 | 1 | 3 | 4) {
+                            warnings.push(format!(
+                                "Slide {}: native capitalization {} remains in the source.",
+                                cue.text(2),
+                                attrs.uint(2)
+                            ));
                         }
                         if !raw.is_empty() {
                             match rtf_styles::decode_rich(raw, &rich) {
@@ -347,6 +361,14 @@ impl ProDocument {
                         }
                     };
                     objects.push(SlideObject {
+                        builds: native_builds::decode(&wrapper, &build_order, ei),
+                        appearance: ObjectAppearance {
+                            locked: element.uint(6) != 0,
+                            aspect_locked: element.uint(7) != 0,
+                            flip_horizontal: matches!(element.uint(15), 2 | 3),
+                            flip_vertical: matches!(element.uint(15), 1 | 3),
+                            opacity: element.double(5, 1.).clamp(0., 1.) as f32,
+                        },
                         id: id(&element, 1)?,
                         name: element.text(2),
                         rect: Rect {
@@ -384,6 +406,7 @@ impl ProDocument {
                     .transpose()?
                     .unwrap_or_default();
                 slides.push(Slide {
+                    behavior: read_behavior(&cue),
                     id: id(&base, 7)?,
                     name: cue.text(2),
                     group: group_by_cue.get(&cue_id).cloned().unwrap_or_default(),
@@ -427,6 +450,20 @@ impl ProDocument {
             });
         }
         let presentation = Presentation {
+            copyright: message
+                .child(14)
+                .map(|c| presenter_core::CopyrightInfo {
+                    display: c.uint(7) != 0,
+                    title: c.text(3),
+                    artist: c.text(2),
+                    author: c.text(1),
+                    publisher: c.text(4),
+                    album: c.text(8),
+                    year: c.uint(5) as u32,
+                    song_number: c.uint(6) as u32,
+                })
+                .unwrap_or_default(),
+            announcement: message.uint(19) == 1,
             id: id(&message, 2)?,
             name: message.text(3),
             category: message.text(6),
@@ -449,6 +486,62 @@ impl ProDocument {
             theme: None,
         })
     }
+    /// Detach a re-imported presentation without rebuilding it from the lossy
+    /// editing projection. Cue, group and build references are document-local.
+    pub fn independent_copy(&self, name: &str) -> Result<Self> {
+        if self.theme.is_some() {
+            return Err(CompatError::Unsupported(
+                "copying a theme as a presentation".into(),
+            ));
+        }
+        fn renew(message: &mut Message, number: u32) -> Result<()> {
+            let mut original = message.child(number)?;
+            require_scalar_wire(&original, 1, 2)?;
+            original.set_text(1, &new_id());
+            message.set_child(number, &original);
+            Ok(())
+        }
+        let mut root = self.message.clone();
+        renew(&mut root, 2)?;
+        if name != self.presentation.name {
+            require_scalar_wire(&root, 3, 2)?;
+            root.set_text(3, name);
+        }
+        // Bindings follow the order in the file. Visit each affected cue once,
+        // including cues containing multiple slide actions.
+        let mut bindings = self.bindings.iter().peekable();
+        for (ci, field) in root
+            .fields
+            .iter_mut()
+            .filter(|f| f.number == 13)
+            .enumerate()
+        {
+            if bindings.peek().is_none_or(|b| b.cue != ci) {
+                continue;
+            }
+            let mut cue = Message::parse(&field.value)?;
+            for (ai, action) in cue.fields.iter_mut().filter(|f| f.number == 10).enumerate() {
+                if bindings
+                    .next_if(|b| b.cue == ci && b.action == ai)
+                    .is_none()
+                {
+                    continue;
+                }
+                let mut data = Message::parse(&action.value)?;
+                let mut base = nested(data.clone(), &[23, 2, 1])?;
+                renew(&mut base, 7)?;
+                set_nested(&mut data, &[23, 2, 1], base)?;
+                action.replace_message(data.encode())?;
+            }
+            field.replace_message(cue.encode())?;
+        }
+        if bindings.next().is_some() {
+            return Err(CompatError::Malformed(
+                "missing bound slide in copied presentation".into(),
+            ));
+        }
+        Self::parse_presentation(&root.encode())
+    }
     pub fn presentation(&self) -> Presentation {
         self.presentation.clone()
     }
@@ -460,8 +553,22 @@ impl ProDocument {
     }
     /// Preserves unknown fields at every edited nesting level and refuses unrepresentable edits.
     pub fn export(&self, p: &Presentation) -> Result<Vec<u8>> {
+        self.export_checked(p, false)
+    }
+
+    /// The caller has explicitly removed slides or objects in the editor.
+    /// Keep every unrelated native field and refuse unresolved dependencies.
+    pub fn export_edited(&self, p: &Presentation) -> Result<Vec<u8>> {
+        self.export_checked(p, true)
+    }
+    fn export_checked(&self, p: &Presentation, allow_removals: bool) -> Result<Vec<u8>> {
         validate_presentation(p)?;
         let old = &self.presentation;
+        if self.theme.is_some() && p.announcement != old.announcement {
+            return Err(CompatError::Unsupported(
+                "Theme slides cannot be routed to the announcements layer".into(),
+            ));
+        }
         if self.theme.is_some()
             && (p.arrangements != old.arrangements
                 || p.selected_arrangement != old.selected_arrangement)
@@ -472,10 +579,50 @@ impl ProDocument {
         }
         // Template.Document has no document UUID; its application identity can be
         // namespaced by source folder when two themes share a template slide UUID.
-        if (self.theme.is_none() && p.id != old.id) || p.slides.len() != old.slides.len() {
-            return Err(CompatError::Unsupported("changing imported slide/arrangement structure; export an unchanged native document or use the application workspace format".into()));
+        if self.theme.is_none() && p.id != old.id {
+            return Err(CompatError::Unsupported(
+                "changing imported presentation identity".into(),
+            ));
+        }
+        if self.theme.is_some()
+            && !p
+                .slides
+                .iter()
+                .map(|s| (&s.id, &s.group))
+                .eq(old.slides.iter().map(|s| (&s.id, &s.group)))
+        {
+            return Err(CompatError::Unsupported(
+                "changing the order or identity of template slides".into(),
+            ));
+        }
+        if self.theme.is_none() && structure::order_changed(p, old) {
+            // Rewrite root cue membership first. Then the normal field patcher
+            // can use the same stable mapping as a fresh import of that file.
+            let bytes = structure::remap_cues(self, p, allow_removals)?;
+            let reordered = Self::parse_presentation(&bytes)?;
+            if structure::order_changed(p, &reordered.presentation) {
+                return Err(CompatError::Unsupported(
+                    "edited native cue order or grouping is ambiguous".into(),
+                ));
+            }
+            return reordered.export_checked(p, allow_removals);
         }
         let mut root = self.message.clone();
+        if self.theme.is_some() && p.copyright != old.copyright {
+            return Err(CompatError::Unsupported(
+                "a theme cannot carry song credits".into(),
+            ));
+        }
+        patch_copyright(&mut root, &p.copyright, &old.copyright)?;
+        if p.announcement != old.announcement {
+            require_scalar_wire(&root, 19, 0)?;
+            if root.uint(19) > 1 || root.all(19).count() > 1 {
+                return Err(CompatError::Unsupported(
+                    "Unknown or ambiguous presentation destination".into(),
+                ));
+            }
+            root.set_uint(19, u64::from(p.announcement));
+        }
         if p.selected_arrangement != old.selected_arrangement {
             patch_selected_arrangement(&mut root, p.selected_arrangement.as_deref())?;
         }
@@ -491,16 +638,17 @@ impl ProDocument {
             root.set_text(6, &p.category);
         }
         for ((new, old), b) in p.slides.iter().zip(&old.slides).zip(&self.bindings) {
-            if new.id != old.id || new.group != old.group || new.objects.len() != old.objects.len()
-            {
+            if new.id != old.id || new.group != old.group {
                 return Err(CompatError::Unsupported(
-                    "changing imported slide identity, grouping, or object structure".into(),
+                    "changing imported slide identity or grouping".into(),
                 ));
             }
             if new == old {
                 continue;
             }
             let mut cue = Message::parse(&root.all(13).nth(b.cue).unwrap().value)?;
+            patch_behavior(&mut cue, new.behavior, old.behavior)?;
+            let mut removed_media = None;
             if new.media != old.media {
                 match (&new.media, &old.media, b.media_action) {
                     (Some(new), Some(old), Some(index)) => {
@@ -508,9 +656,28 @@ impl ProDocument {
                         native_media::patch_action(&mut ma, new, old)?;
                         cue.replace_occurrence(10, index, ma.encode())?;
                     }
+                    (Some(media), None, None) if self.theme.is_none() => {
+                        require_scalar_wire(&cue, 10, 2)?;
+                        if cue
+                            .all(10)
+                            .map(|f| Message::parse(&f.value))
+                            .collect::<Result<Vec<_>>>()?
+                            .iter()
+                            .any(|a| a.field(20).is_some())
+                        {
+                            return Err(CompatError::Unsupported(
+                                "cue already has an opaque media action".into(),
+                            ));
+                        }
+                        cue.push(10, 2, native_media::new_action(media).encode());
+                    }
+                    (None, Some(_), Some(index)) if self.theme.is_none() && allow_removals => {
+                        structure::check_media_removal(&cue, index)?;
+                        removed_media = Some(index);
+                    }
                     _ => {
                         return Err(CompatError::Unsupported(
-                            "adding or removing imported media actions".into(),
+                            "adding or removing ambiguous media actions".into(),
                         ));
                     }
                 }
@@ -574,24 +741,22 @@ impl ProDocument {
                 }
                 base.set_child(5, &c);
             }
-            for ((obj, prior), ei) in new.objects.iter().zip(&old.objects).zip(&b.elements) {
-                if obj == prior {
-                    continue;
-                }
-                if obj.id != prior.id {
-                    return Err(CompatError::Unsupported(
-                        "changing imported object identity".into(),
-                    ));
-                }
-                let mut wrapper = Message::parse(&base.all(1).nth(*ei).unwrap().value)?;
-                let mut element = wrapper.child(1)?;
-                patch_object(&mut element, obj, prior)?;
-                wrapper.set_child(1, &element);
-                base.replace_occurrence(1, *ei, wrapper.encode())?;
-            }
+            structure::patch_objects(&mut base, new, old, b, allow_removals)?;
+            native_builds::patch_order(&mut base, new, Some(old))?;
             ps.set_child(1, &base);
             set_nested(&mut action, &[23, 2], ps)?;
             cue.replace_occurrence(10, b.action, action.encode())?;
+            if let Some(index) = removed_media {
+                let position = cue
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.number == 10)
+                    .nth(index)
+                    .map(|(i, _)| i)
+                    .ok_or_else(|| CompatError::Malformed("missing media action".into()))?;
+                cue.fields.remove(position);
+            }
             root.replace_occurrence(13, b.cue, cue.encode())?;
         }
         if let Some(theme) = &self.theme {
@@ -723,10 +888,7 @@ fn patch_text_container(t: &mut Message, new: &RichText, old: &RichText) -> Resu
     if new.capitalization != old.capitalization {
         let mut attributes = t.child(3)?;
         require_scalar_wire(&attributes, 2, 0)?;
-        attributes.set_uint(
-            2,
-            u64::from(new.capitalization == TextCapitalization::AllCaps),
-        );
+        attributes.set_uint(2, native_effects::capital(new.capitalization));
         t.set_child(3, &attributes);
     }
     if new.fit != old.fit {
@@ -754,7 +916,137 @@ fn patch_text_container(t: &mut Message, new: &RichText, old: &RichText) -> Resu
     }
     Ok(())
 }
+fn patch_copyright(
+    root: &mut Message,
+    new: &presenter_core::CopyrightInfo,
+    old: &presenter_core::CopyrightInfo,
+) -> Result<()> {
+    if new == old {
+        return Ok(());
+    }
+    let mut c = root.child(14)?;
+    for (number, a, b) in [
+        (1, &new.author, &old.author),
+        (2, &new.artist, &old.artist),
+        (3, &new.title, &old.title),
+        (4, &new.publisher, &old.publisher),
+        (8, &new.album, &old.album),
+    ] {
+        if a != b {
+            require_scalar_wire(&c, number, 2)?;
+            c.set_text(number, a);
+        }
+    }
+    for (number, a, b) in [
+        (5, new.year, old.year),
+        (6, new.song_number, old.song_number),
+        (7, u32::from(new.display), u32::from(old.display)),
+    ] {
+        if a != b {
+            require_scalar_wire(&c, number, 0)?;
+            c.set_uint(number, u64::from(a));
+        }
+    }
+    root.set_child(14, &c);
+    Ok(())
+}
+fn read_behavior(cue: &Message) -> SlideBehavior {
+    let code = cue.child(8).ok().map(|k| k.uint(1)).unwrap_or_default();
+    let ms = (cue.double(13, 0.) * 1000.).round() as u32;
+    SlideBehavior {
+        disabled: cue.uint(12) == 0,
+        hot_key: match code {
+            1..=26 => Some(char::from(b'A' + (code - 1) as u8)),
+            27..=36 => Some(char::from(b'0' + (code - 27) as u8)),
+            _ => None,
+        },
+        loop_to_first: cue.uint(3) == 4 && cue.uint(5) == 3 && (1..=86_400_000).contains(&ms),
+        advance_ms: (matches!(cue.uint(3), 1 | 4)
+            && cue.uint(5) == 3
+            && (1..=86_400_000).contains(&ms))
+        .then_some(ms),
+    }
+}
+fn patch_behavior(cue: &mut Message, new: SlideBehavior, old: SlideBehavior) -> Result<()> {
+    if new.disabled != old.disabled {
+        require_scalar_wire(cue, 12, 0)?;
+        cue.set_uint(12, u64::from(!new.disabled));
+    }
+    if new.hot_key != old.hot_key {
+        require_scalar_wire(cue, 8, 2)?;
+        let mut key = cue.child(8)?;
+        require_scalar_wire(&key, 1, 0)?;
+        if key.uint(1) > 36 || cue.all(8).count() > 1 {
+            return Err(CompatError::Unsupported(
+                "cannot replace a special or ambiguous native hot key".into(),
+            ));
+        }
+        let code = match new.hot_key.map(|c| c.to_ascii_uppercase()) {
+            Some(c @ 'A'..='Z') => c as u64 - 'A' as u64 + 1,
+            Some(c @ '0'..='9') => c as u64 - '0' as u64 + 27,
+            None => 0,
+            _ => return Err(CompatError::Unsupported("invalid hot key".into())),
+        };
+        // Keep the native control identifier and any future opaque fields.
+        if code == 0 {
+            key.clear(1)
+        } else {
+            key.set_uint(1, code)
+        }
+        if key.encode().is_empty() {
+            cue.clear(8)
+        } else {
+            cue.set_child(8, &key)
+        }
+    }
+    if new.advance_ms != old.advance_ms || new.loop_to_first != old.loop_to_first {
+        for (number, kind) in [(3, 0), (5, 0), (13, 1)] {
+            require_scalar_wire(cue, number, kind)?;
+        }
+        if old.advance_ms.is_none()
+            && (cue.uint(3) != 0
+                || cue.uint(5) != 0
+                || cue.field(4).is_some()
+                || cue.field(6).is_some())
+        {
+            return Err(CompatError::Unsupported(
+                "cannot replace a custom completion action with a slide timer".into(),
+            ));
+        }
+        if let Some(ms) = new.advance_ms {
+            cue.set_uint(3, if new.loop_to_first { 4 } else { 1 });
+            cue.set_uint(5, 3);
+            cue.set_double(13, f64::from(ms) / 1000.);
+        } else {
+            cue.clear(3);
+            cue.clear(5);
+            cue.clear(13);
+        }
+    }
+    Ok(())
+}
+fn patch_appearance(element: &mut Message, a: ObjectAppearance, b: ObjectAppearance) -> Result<()> {
+    if a.opacity != b.opacity {
+        require_scalar_wire(element, 5, 1)?;
+        element.set_double(5, f64::from(a.opacity));
+    }
+    for (n, new, old) in [
+        (6, u64::from(a.locked), u64::from(b.locked)),
+        (7, u64::from(a.aspect_locked), u64::from(b.aspect_locked)),
+        (15, a.flip_mode(), b.flip_mode()),
+    ] {
+        if new != old {
+            require_scalar_wire(element, n, 0)?;
+            if n == 15 && element.uint(n) > 3 {
+                return Err(CompatError::Unsupported("unknown native flip mode".into()));
+            }
+            element.set_uint(n, new);
+        }
+    }
+    Ok(())
+}
 fn patch_object(element: &mut Message, obj: &SlideObject, old: &SlideObject) -> Result<()> {
+    patch_appearance(element, obj.appearance, old.appearance)?;
     if obj.fill != old.fill {
         native_media::patch_fill(element, obj.fill.as_ref(), old.fill.as_ref())?;
     }
@@ -799,11 +1091,15 @@ fn patch_object(element: &mut Message, obj: &SlideObject, old: &SlideObject) -> 
             validate_rtf_styles(new)?;
             let mut t = element.child(13)?;
             patch_text_container(&mut t, new, old)?;
+            native_effects::patch(&mut t, &new.effects, &old.effects)?;
             let mut only_container = old.clone();
             only_container.fit = new.fit;
             only_container.vertical_align = new.vertical_align;
             only_container.insets = new.insets;
             only_container.capitalization = new.capitalization;
+            only_container.effects = new.effects.clone();
+            only_container.effects.underline = old.effects.underline;
+            only_container.effects.strikethrough = old.effects.strikethrough;
             if only_container == *new {
                 // Container metadata is independent of RTF; never rewrite opaque text.
                 element.set_child(13, &t);
@@ -870,6 +1166,7 @@ fn patch_object(element: &mut Message, obj: &SlideObject, old: &SlideObject) -> 
                         TextAlign::Left => 0,
                         TextAlign::Right => 1,
                         TextAlign::Center => 2,
+                        TextAlign::Justify => 3,
                     },
                 );
                 attrs.set_child(6, &paragraph);
@@ -877,6 +1174,24 @@ fn patch_object(element: &mut Message, obj: &SlideObject, old: &SlideObject) -> 
             t.set_child(3, &attrs);
             t.set(5, 2, replacement);
             element.set_child(13, &t);
+        }
+        (
+            ObjectContent::Shape {
+                shape,
+                fill,
+                stroke,
+                stroke_width,
+            },
+            ObjectContent::Shape { .. },
+        ) if obj.content != old.content => {
+            structure::write_shape(
+                element,
+                shape.clone(),
+                *fill,
+                *stroke,
+                *stroke_width,
+                Some(&old.content),
+            )?;
         }
         (ObjectContent::Image { path, opacity }, ObjectContent::Image { .. })
             if obj.content != old.content =>
@@ -892,14 +1207,146 @@ fn patch_object(element: &mut Message, obj: &SlideObject, old: &SlideObject) -> 
     }
     Ok(())
 }
-/// Generate a real Presentation protobuf for uniformly styled text slides and simple shapes.
+fn encode_object(obj: &SlideObject) -> Result<Message> {
+    if obj.fill.is_some() && !matches!(obj.content, ObjectContent::Text { .. }) {
+        return Err(CompatError::Unsupported("native independent fill behind a shape/image cannot be represented by a single element".into()));
+    }
+    let mut e = Message::default();
+    e.set_child(1, &uuid(&obj.id));
+    e.set_text(2, &obj.name);
+    e.set_double(5, 1.);
+    patch_appearance(&mut e, obj.appearance, ObjectAppearance::default())?;
+    e.set_double(4, obj.rotation as f64);
+    e.set_uint(16, u64::from(!obj.visible));
+    let mut bounds = Message::default();
+    let mut point = Message::default();
+    point.set_double(1, obj.rect.x as f64);
+    point.set_double(2, obj.rect.y as f64);
+    let mut size = Message::default();
+    size.set_double(1, obj.rect.width as f64);
+    size.set_double(2, obj.rect.height as f64);
+    bounds.set_child(1, &point);
+    bounds.set_child(2, &size);
+    e.set_child(3, &bounds);
+    match &obj.content {
+        ObjectContent::Text { text } => {
+            validate_rtf_styles(text)?;
+            let mut t = Message::default();
+            let mut a = Message::default();
+            if text.capitalization != TextCapitalization::None {
+                a.set_uint(2, native_effects::capital(text.capitalization));
+            }
+            let mut font = Message::default();
+            font.set_text(1, &text.font_family);
+            font.set_text(9, &text.font_family);
+            font.set_double(2, text.font_size as f64);
+            font.set_uint(8, u64::from(text.bold));
+            font.set_uint(4, u64::from(text.italic));
+            a.set_child(1, &font);
+            a.set_child(3, &color_message(text.color));
+            let mut paragraph = Message::default();
+            paragraph.set_uint(
+                1,
+                match text.align {
+                    TextAlign::Left => 0,
+                    TextAlign::Right => 1,
+                    TextAlign::Center => 2,
+                    TextAlign::Justify => 3,
+                },
+            );
+            paragraph.set_double(5, text.line_height as f64);
+            a.set_child(6, &paragraph);
+            t.set_child(3, &a);
+            t.set(5, 2, rtf::encode_rich(text));
+            t.set_uint(6, native_vertical_align(text.vertical_align));
+            if text.insets != TextInsets::default() {
+                let mut margins = Message::default();
+                margins.set_double(1, text.insets.left as f64);
+                margins.set_double(2, text.insets.right as f64);
+                margins.set_double(3, text.insets.top as f64);
+                margins.set_double(4, text.insets.bottom as f64);
+                t.set_child(8, &margins);
+            }
+            if text.fit != TextFit::None {
+                t.set_uint(7, native_fit(text.fit));
+            }
+            native_effects::patch(&mut t, &text.effects, &Default::default())?;
+            e.set_child(13, &t);
+        }
+        ObjectContent::Shape {
+            shape,
+            fill,
+            stroke,
+            stroke_width,
+        } => {
+            structure::write_shape(&mut e, shape.clone(), *fill, *stroke, *stroke_width, None)?;
+        }
+        ObjectContent::Image { path, opacity } => native_media::new_image(&mut e, path, *opacity),
+    }
+    if let Some(fill) = &obj.fill {
+        native_media::new_fill(&mut e, fill)?;
+    }
+    let mut wrapper = Message::default();
+    wrapper.set_child(1, &e);
+    native_builds::patch(&mut wrapper, obj, &Default::default())?;
+    Ok(wrapper)
+}
+
+fn encode_cue(s: &Slide, cue_id: &str) -> Result<Message> {
+    let mut base = Message::default();
+    base.set_child(7, &uuid(&s.id));
+    let mut size = Message::default();
+    size.set_double(1, s.width as f64);
+    size.set_double(2, s.height as f64);
+    base.set_child(6, &size);
+    base.set_uint(4, u64::from(s.background[3] != 0));
+    base.set_child(5, &color_message(s.background));
+    for obj in &s.objects {
+        let wrapper = encode_object(obj)?;
+        base.push(1, 2, wrapper.encode());
+    }
+    native_builds::patch_order(&mut base, s, None)?;
+    let mut ps = Message::default();
+    ps.set_child(1, &base);
+    let mut transition = Message::default();
+    transition.set_double(1, s.transition_ms as f64 / 1000.);
+    ps.set_child(5, &transition);
+    if !s.notes.is_empty() {
+        let mut n = Message::default();
+        n.set(1, 2, rtf::encode(&s.notes));
+        ps.set_child(2, &n);
+    }
+    let mut st = Message::default();
+    st.set_child(2, &ps);
+    let mut action = Message::default();
+    action.set_child(1, &uuid(&new_id()));
+    action.set_uint(6, 1);
+    action.set_uint(9, 11);
+    action.set_child(23, &st);
+    let mut cue = Message::default();
+    cue.set_child(1, &uuid(cue_id));
+    cue.set_text(2, &s.name);
+    cue.set_uint(12, 1);
+    patch_behavior(&mut cue, s.behavior, SlideBehavior::default())?;
+    cue.push(10, 2, action.encode());
+    if let Some(media) = &s.media {
+        cue.push(10, 2, native_media::new_action(media).encode());
+    }
+    Ok(cue)
+}
+
+/// Generate a real Presentation protobuf for styled text, media and simple shapes.
 /// Opening in the native ProPresenter application remains a required acceptance step.
 pub fn export_new(p: &Presentation) -> Result<Vec<u8>> {
     validate_presentation(p)?;
     let mut root = Message::default();
     root.set_child(2, &uuid(&p.id));
+    patch_copyright(&mut root, &p.copyright, &Default::default())?;
     root.set_text(3, &p.name);
     root.set_text(6, &p.category);
+    if p.announcement {
+        root.set_uint(19, 1);
+    }
     let mut grouped: Vec<(String, Vec<String>)> = vec![];
     for s in &p.slides {
         let cue_id = new_id();
@@ -908,134 +1355,7 @@ pub fn export_new(p: &Presentation) -> Result<Vec<u8>> {
         } else {
             grouped.push((s.group.clone(), vec![cue_id.clone()]));
         }
-        let mut base = Message::default();
-        base.set_child(7, &uuid(&s.id));
-        let mut size = Message::default();
-        size.set_double(1, s.width as f64);
-        size.set_double(2, s.height as f64);
-        base.set_child(6, &size);
-        base.set_uint(4, u64::from(s.background[3] != 0));
-        base.set_child(5, &color_message(s.background));
-        for obj in &s.objects {
-            if obj.fill.is_some() && !matches!(obj.content, ObjectContent::Text { .. }) {
-                return Err(CompatError::Unsupported("native independent fill behind a shape/image cannot be represented by a single element".into()));
-            }
-            let mut e = Message::default();
-            e.set_child(1, &uuid(&obj.id));
-            e.set_text(2, &obj.name);
-            e.set_double(5, 1.);
-            e.set_double(4, obj.rotation as f64);
-            e.set_uint(16, u64::from(!obj.visible));
-            let mut bounds = Message::default();
-            let mut point = Message::default();
-            point.set_double(1, obj.rect.x as f64);
-            point.set_double(2, obj.rect.y as f64);
-            let mut size = Message::default();
-            size.set_double(1, obj.rect.width as f64);
-            size.set_double(2, obj.rect.height as f64);
-            bounds.set_child(1, &point);
-            bounds.set_child(2, &size);
-            e.set_child(3, &bounds);
-            match &obj.content {
-                ObjectContent::Text { text } => {
-                    validate_rtf_styles(text)?;
-                    let mut t = Message::default();
-                    let mut a = Message::default();
-                    if text.capitalization == TextCapitalization::AllCaps {
-                        a.set_uint(2, 1);
-                    }
-                    let mut font = Message::default();
-                    font.set_text(1, &text.font_family);
-                    font.set_text(9, &text.font_family);
-                    font.set_double(2, text.font_size as f64);
-                    font.set_uint(8, u64::from(text.bold));
-                    font.set_uint(4, u64::from(text.italic));
-                    a.set_child(1, &font);
-                    a.set_child(3, &color_message(text.color));
-                    let mut paragraph = Message::default();
-                    paragraph.set_uint(
-                        1,
-                        match text.align {
-                            TextAlign::Left => 0,
-                            TextAlign::Right => 1,
-                            TextAlign::Center => 2,
-                        },
-                    );
-                    paragraph.set_double(5, text.line_height as f64);
-                    a.set_child(6, &paragraph);
-                    t.set_child(3, &a);
-                    t.set(5, 2, rtf::encode_rich(text));
-                    t.set_uint(6, native_vertical_align(text.vertical_align));
-                    if text.insets != TextInsets::default() {
-                        let mut margins = Message::default();
-                        margins.set_double(1, text.insets.left as f64);
-                        margins.set_double(2, text.insets.right as f64);
-                        margins.set_double(3, text.insets.top as f64);
-                        margins.set_double(4, text.insets.bottom as f64);
-                        t.set_child(8, &margins);
-                    }
-                    if text.fit != TextFit::None {
-                        t.set_uint(7, native_fit(text.fit));
-                    }
-                    e.set_child(13, &t);
-                }
-                ObjectContent::Shape {
-                    shape,
-                    fill,
-                    stroke,
-                    stroke_width,
-                } => {
-                    if *shape == ShapeKind::Line || *stroke_width != 0. || stroke[3] != 0 {
-                        return Err(CompatError::Unsupported(
-                            "native lines or stroked shapes".into(),
-                        ));
-                    }
-                    let mut path = Message::default();
-                    let mut sm = Message::default();
-                    sm.set_uint(1, if *shape == ShapeKind::Ellipse { 2 } else { 1 });
-                    path.set_child(3, &sm);
-                    e.set_child(8, &path);
-                    let mut f = Message::default();
-                    f.set_uint(4, u64::from(fill[3] != 0));
-                    f.set_child(1, &color_message(*fill));
-                    e.set_child(9, &f);
-                }
-                ObjectContent::Image { path, opacity } => {
-                    native_media::new_image(&mut e, path, *opacity)
-                }
-            }
-            if let Some(fill) = &obj.fill {
-                native_media::new_fill(&mut e, fill)?;
-            }
-            let mut wrapper = Message::default();
-            wrapper.set_child(1, &e);
-            base.push(1, 2, wrapper.encode());
-        }
-        let mut ps = Message::default();
-        ps.set_child(1, &base);
-        let mut transition = Message::default();
-        transition.set_double(1, s.transition_ms as f64 / 1000.);
-        ps.set_child(5, &transition);
-        if !s.notes.is_empty() {
-            let mut n = Message::default();
-            n.set(1, 2, rtf::encode(&s.notes));
-            ps.set_child(2, &n);
-        }
-        let mut st = Message::default();
-        st.set_child(2, &ps);
-        let mut action = Message::default();
-        action.set_child(1, &uuid(&new_id()));
-        action.set_uint(6, 1);
-        action.set_uint(9, 11);
-        action.set_child(23, &st);
-        let mut cue = Message::default();
-        cue.set_child(1, &uuid(&cue_id));
-        cue.set_text(2, &s.name);
-        cue.set_uint(12, 1);
-        cue.push(10, 2, action.encode());
-        if let Some(media) = &s.media {
-            cue.push(10, 2, native_media::new_action(media).encode());
-        }
+        let cue = encode_cue(s, &cue_id)?;
         root.push(13, 2, cue.encode());
     }
     for (name, ids) in grouped {
@@ -1065,6 +1385,32 @@ pub fn export_presentation(p: &Presentation) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn presentation_destination_is_lossless_and_unknown_enums_are_never_rewritten() {
+        let mut presentation = presenter_core::Workspace::demo().presentations.remove(0);
+        presentation.announcement = true;
+        let bytes = export_new(&presentation).unwrap();
+        let document = ProDocument::parse(&bytes).unwrap();
+        let mut edited = document.presentation();
+        assert!(edited.announcement);
+        assert_eq!(document.export(&edited).unwrap(), bytes);
+        edited.announcement = false;
+        let result = document.export(&edited).unwrap();
+        assert!(
+            !ProDocument::parse(&result)
+                .unwrap()
+                .presentation()
+                .announcement
+        );
+        let mut root = Message::parse(&bytes).unwrap();
+        root.set_uint(19, 29);
+        let raw = root.encode();
+        let document = ProDocument::parse(&raw).unwrap();
+        let mut edited = document.presentation();
+        assert_eq!(document.export(&edited).unwrap(), raw);
+        edited.announcement = !edited.announcement;
+        assert!(document.export(&edited).is_err());
+    }
     #[test]
     fn native_text_unicode_and_geometry_roundtrip() {
         let p = presenter_core::Workspace::demo().presentations.remove(1);

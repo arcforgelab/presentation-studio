@@ -54,6 +54,13 @@ pub struct ScheduledMacro {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Catalog {
+    #[serde(
+        default,
+        skip_serializing_if = "presenter_core::ControlCollections::empty"
+    )]
+    pub collections: presenter_core::ControlCollections,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub calendar_disabled: bool,
     #[serde(default)]
     pub macros: Vec<Macro>,
     #[serde(default)]
@@ -73,6 +80,9 @@ pub enum AutomationError {
 }
 impl Catalog {
     pub fn validate(&self) -> Result<(), AutomationError> {
+        self.collections
+            .validate()
+            .map_err(AutomationError::InvalidCatalog)?;
         validate_limit("macros", self.macros.len(), MAX_MACROS)?;
         validate_limit("timelines", self.timelines.len(), MAX_TIMELINES)?;
         validate_limit("schedules", self.schedules.len(), MAX_SCHEDULES)?;
@@ -172,14 +182,13 @@ fn validate_commands(commands: &[Command]) -> Result<(), AutomationError> {
         {
             return invalid("Command payload exceeds 1 MiB");
         }
-        LiveState::default()
-            .apply(command.clone())
-            .map_err(|error| {
-                AutomationError::InvalidCatalog(format!(
-                    "Command {} is invalid: {error}",
-                    index + 1
-                ))
-            })?;
+        let mut staged = LiveState::default();
+        if let Command::PresentMessage { preset, .. } = command {
+            staged.timers.clone_from(&preset.timers);
+        }
+        staged.apply(command.clone()).map_err(|error| {
+            AutomationError::InvalidCatalog(format!("Command {} is invalid: {error}", index + 1))
+        })?;
     }
     Ok(())
 }
@@ -292,6 +301,26 @@ impl Engine {
     pub fn catalog(&self) -> &Catalog {
         &self.catalog
     }
+    /// UI changes must not re-arm a past scheduled cue on a rename or filter change.
+    pub fn edit_catalog(&mut self, catalog: Catalog) -> Result<(), AutomationError> {
+        catalog.validate()?;
+        if self.status().running || self.status().paused {
+            return invalid("Stop the timeline before editing the catalog");
+        }
+        self.handled_schedules.retain(|id| {
+            let old = self.catalog.schedules.iter().find(|s| &s.id == id);
+            catalog.schedules.iter().any(|s| {
+                &s.id == id
+                    && old.is_some_and(|prev| {
+                        prev.at_unix_millis == s.at_unix_millis && prev.macro_id == s.macro_id
+                    })
+            })
+        });
+        self.catalog = catalog;
+        self.calendar_started = false;
+        self.last_calendar_now = 0;
+        Ok(())
+    }
     /// Catalog replacement is explicit configuration reload: it stops the active
     /// timeline and resets one-shot calendar guards, applying startup policy anew.
     /// Validation failure leaves the existing catalog and playback unchanged.
@@ -371,6 +400,9 @@ impl Engine {
     /// replays an entry. Past-at-startup entries are skipped unless fire_if_past.
     pub fn tick_with_calendar(&mut self, now: Duration, unix_millis: u64) -> Vec<Command> {
         let mut output = self.tick(now);
+        if self.catalog.calendar_disabled {
+            return output;
+        }
         if !self.calendar_started {
             self.calendar_started = true;
             for schedule in &self.catalog.schedules {
@@ -745,6 +777,28 @@ mod tests {
         );
         assert_eq!(engine.tick_with_calendar(at(2), 200).len(), 10);
         assert!(engine.tick_with_calendar(at(3), 200).is_empty());
+    }
+
+    #[test]
+    fn rename_does_not_repeat_calendar_events_but_reschedule_rearms_them() {
+        let mut catalog = macro_catalog();
+        catalog.schedules.push(scheduled("one-shot", 120, true));
+        catalog.timelines.push(timeline(false));
+        let mut engine = Engine::new(catalog.clone()).unwrap();
+        assert_eq!(engine.tick_with_calendar(at(0), 121).len(), 2);
+        catalog.macros[0].name = "Renamed".into();
+        engine.edit_catalog(catalog.clone()).unwrap();
+        assert!(engine.tick_with_calendar(at(1), 122).is_empty());
+        catalog.schedules[0].at_unix_millis = 140;
+        engine.edit_catalog(catalog.clone()).unwrap();
+        assert!(engine.tick_with_calendar(at(2), 139).is_empty());
+        assert_eq!(engine.tick_with_calendar(at(3), 140).len(), 2);
+        engine.start_timeline("timeline", at(4)).unwrap();
+        assert!(engine.edit_catalog(Catalog::default()).is_err());
+        engine.pause(at(5));
+        assert!(engine.edit_catalog(Catalog::default()).is_err());
+        assert_eq!(engine.catalog().macros[0].name, "Renamed");
+        assert!(engine.status().paused);
     }
 
     #[test]

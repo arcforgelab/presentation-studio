@@ -300,7 +300,11 @@ fn countdowns_pause_and_other_kinds_remain_typed() {
     .unwrap();
     assert_eq!(p.summary().timers.len(), 3);
     let projected = p.paused_timers();
-    assert_eq!(projected.len(), 1);
+    assert_eq!(projected.len(), 3);
+    assert!(projected.iter().all(|t| t.ready() && !t.running));
+    assert_eq!(projected[1].local_minute, Some(300));
+    assert!(projected[2].timing.elapsed);
+    assert_eq!(projected[2].remaining_seconds, 40.);
     assert!(!projected[0].running);
     assert_eq!(projected[0].remaining_seconds, 300.0);
     assert!(matches!(
@@ -311,6 +315,40 @@ fn countdowns_pause_and_other_kinds_remain_typed() {
         }
     ));
 }
+#[test]
+fn time_of_day_elapsed_and_overrun_round_trip_without_replacing_unknown_fields() {
+    let mut deadline = timer("clock", 2, 18005.);
+    let mut config = deadline.child(10).unwrap();
+    let mut payload = config.child(2).unwrap();
+    payload.set_uint(2, 1);
+    payload.set_text(230, "unknown");
+    config.set_child(2, &payload);
+    deadline.set_child(10, &config);
+    let bytes = timers(&[deadline, timer("elapsed", 3, 3.)]).encode();
+    let load = |data| {
+        NativeProfile::from_files([
+            (File::Workspace, workspace().encode()),
+            (File::Timers, data),
+        ])
+        .unwrap()
+    };
+    let profile = load(bytes.clone());
+    let mut edits = profile.paused_timers();
+    assert_eq!(edits[0].local_minute, Some(1020));
+    assert_eq!(edits[0].timing.local_second, 5);
+    assert!(edits[1].timing.elapsed);
+    assert_eq!(profile.export_countdowns(&edits).unwrap(), bytes);
+    edits[0].local_minute = Some(25);
+    edits[0].timing.local_second = 7;
+    edits[1].timing.end_seconds = Some(6.);
+    edits[1].timing.allow_overrun = true;
+    let next = profile.export_countdowns(&edits).unwrap();
+    assert!(next.windows(7).any(|v| v == b"unknown"));
+    assert_eq!(load(next).paused_timers(), edits);
+    edits[0].local_minute = None;
+    assert!(profile.export_countdowns(&edits).is_err());
+}
+
 #[test]
 fn malformed_or_conflicting_timers_are_rejected() {
     for invalid in [f64::NAN, f64::INFINITY, -1.0, 4e9] {
@@ -723,4 +761,37 @@ fn native_configuration_scalar_wire_collisions_are_preserved_or_refused() {
     assert_eq!(profile.export_stage(&edits).unwrap(), bytes);
     edits[0].name = "Renamed".into();
     assert!(profile.export_stage(&edits).is_err());
+}
+
+#[test]
+fn stage_media_and_capture_bindings_do_not_switch_sources() {
+    use presenter_core::StageSource;
+    let mut announcement = Message::default();
+    announcement.set_uint(5, 1);
+    for (property, config, expected) in [
+        (12, Message::default(), Some(StageSource::VideoRemaining)),
+        (12, announcement, None),
+        (23, Message::default(), Some(StageSource::AudioRemaining)),
+        (
+            20,
+            wrap(1, &Message::default()),
+            Some(StageSource::CaptureStatus),
+        ),
+        (20, wrap(2, &Message::default()), None),
+    ] {
+        let mut layout = stage().child(2).unwrap();
+        let mut base = layout.child(3).unwrap();
+        let mut element = base.child(1).unwrap();
+        element.set_child(6, &wrap(property, &config));
+        base.set_child(1, &element);
+        layout.set_child(3, &base);
+        let p = NativeProfile::from_files([
+            (File::Workspace, workspace().encode()),
+            (File::Stage, wrap(2, &layout).encode()),
+        ])
+        .unwrap();
+        let projected = p.to_core_stage_layouts();
+        let binding = projected[0].bindings.first().map(|b| &b.source);
+        assert_eq!(binding, expected.as_ref());
+    }
 }

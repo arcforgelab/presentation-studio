@@ -1,0 +1,15 @@
+egui-winit 0.36.2, distributed under the MIT license in LICENSE-MIT.
+Original crate SHA-256 98466000559d66ba4db786a30448b01483946add4188e7f10f522a27b4fb89cc
+https://github.com/emilk/egui/tree/49682f8baa058bf49e011035cfbd6e825f88a5ef/crates/egui-winit
+
+Local change in State::on_keyboard_input in src/lib.rs
+The operator uses command-modified C/V/X keys independently of the system
+text clipboard. When no widget wants keyboard input, forward key events
+instead of discarding their modifiers or omitting an empty paste. Retain
+the native clipboard handling in text fields and for dedicated paste keys.
+Re-test scripts/verify_desktop_clicks.py when updating this dependency.
+
+Local change in State::on_window_event and set_frame_hit_test
+A frameless tool window can opt into native move and resize at button press.
+This avoids stale input serials, synthetic releases, and late pointer grabs.
+Test with scripts/verify_desktop_clicks.py --resize in a private Xvfb.

@@ -240,17 +240,21 @@ impl Message {
             .filter(|f| f.number == n)
             .nth(index)
             .ok_or_else(|| CompatError::Malformed("missing repeated field".into()))?;
-        if field.kind != 2 {
+        field.replace_message(value)
+    }
+}
+impl Field {
+    pub(super) fn replace_message(&mut self, value: Vec<u8>) -> Result<()> {
+        if self.kind != 2 {
             return Err(CompatError::Malformed("expected message".into()));
         }
-        if field.value == value {
-            return Ok(());
+        if self.value != value {
+            let mut raw = self.raw[..self.key_len].to_vec();
+            put_varint(value.len() as u64, &mut raw);
+            raw.extend(&value);
+            self.raw = raw;
+            self.value = value;
         }
-        let mut raw = field.raw[..field.key_len].to_vec();
-        put_varint(value.len() as u64, &mut raw);
-        raw.extend(&value);
-        field.raw = raw;
-        field.value = value;
         Ok(())
     }
 }

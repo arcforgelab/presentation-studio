@@ -13,7 +13,11 @@ editable JSON. Managed media imports use opaque names and atomic file creation.
 with a manifest, actual referenced media bytes, and stored native envelopes.
 Image object references, per-slide media and media-library items are deduplicated
 by source path. Missing assets or required native source envelopes fail export and leave the previous
-destination untouched. Fonts referenced only by family name are not embedded.
+destination untouched. Font families referenced only by name use locally
+available fonts. The migrator can attach selected font files as native sources
+with kind `font`. `Store::read_fonts` retrieves these bytes read-only for the
+operator and show renderers, scoped to the active workspace. The limits are
+32 MiB per file, 128 MiB and 256 font files per workspace.
 
 `Store::import_bundle(path)` validates every path, symlink, duplicate, manifest
 reference and declared size before extraction. It copies media into a unique

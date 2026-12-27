@@ -42,6 +42,16 @@ class PackagingTests(unittest.TestCase):
         for name in ("DejaVu", "Roboto", "Phosphor"):
             self.assertTrue((output / f"share/licenses/{name}/LICENSE.txt").is_file())
 
+    def test_offline_lessons_installed_next_to_each_platforms_resources(self):
+        for target, directory in (("linux","share"), ("windows","resources"),
+                                  ("macos","Ekkya Studio.app/Contents/Resources")):
+            output=self.root/target
+            bundle.assemble(self.binaries,output,target,"0.2.9")
+            self.assertIn("Public Domain", (output/directory/"licenses/RUSSYN/SOURCE.md").read_text(encoding="utf-8"))
+            for lesson in ("slides.mp4","outputs.mp4"):
+                with (output/directory/"lessons"/lesson).open("rb") as file:
+                    self.assertEqual(file.read(8)[4:], b"ftyp")
+
     def test_existing_destination_and_missing_worker_never_destroy_prior_output(self):
         output = self.root / "existing"
         output.mkdir()
@@ -58,15 +68,17 @@ class PackagingTests(unittest.TestCase):
 
     def test_macos_and_windows_keep_process_binaries_adjacent(self):
         output = self.root / "macos"
-        bundle.assemble(self.binaries, output, "macos", "0.2.3")
-        contents = output / "Presentation Studio Dev.app/Contents"
+        bundle.assemble(self.binaries, output, "macos", "0.2.9")
+        contents = output / "Ekkya Studio.app/Contents"
         with (contents / "Info.plist").open("rb") as stream:
             plist = plistlib.load(stream)
         self.assertEqual(plist["CFBundleExecutable"], "presenter")
-        self.assertEqual(plist["CFBundleVersion"], "0.2.3")
+        self.assertEqual(plist["CFBundleVersion"], "0.2.9")
+        self.assertEqual(plist["CFBundleIdentifier"], "ru.ekkya.Studio")
+        self.assertTrue((contents / "Resources" / plist["CFBundleIconFile"]).is_file())
         self.assertTrue(all((contents / "MacOS" / name).is_file() for name in bundle.BINARIES))
         windows = self.root / "windows"
-        bundle.assemble(self.binaries, windows, "windows", "0.2.3")
+        bundle.assemble(self.binaries, windows, "windows", "0.2.9")
         self.assertTrue(all((windows / f"{name}.exe").is_file() for name in bundle.BINARIES))
 
     @unittest.skipIf(os.name == "nt", "POSIX launcher runs on Linux/macOS")
@@ -110,11 +122,13 @@ class PackagingTests(unittest.TestCase):
         expected = ["--data-dir", "a folder", "literal $name `token`", ""]
         actual = subprocess.check_output([str(bin_dir / "presentation-studio"), *expected], text=True)
         self.assertEqual(actual.splitlines(), expected)
-        menu = data_home / "applications/com.presentationstudio.Presenter.desktop"
+        menu = data_home / "applications/ru.ekkya.Studio.desktop"
         self.assertTrue(menu.is_file())
-        self.assertIn("StartupWMClass=com.presentationstudio.Presenter", menu.read_text())
-        self.assertTrue((desktop_dir / "Presentation Studio.desktop").is_file())
-        self.assertTrue((data_home / "icons/hicolor/scalable/apps/com.presentationstudio.Presenter.svg").is_file())
+        self.assertIn("StartupWMClass=ru.ekkya.Studio", menu.read_text())
+        self.assertTrue((desktop_dir / "Ekkya Studio.desktop").is_file())
+        self.assertTrue((bin_dir / "ekkya-studio").samefile(bin_dir / "presentation-studio"))
+        self.assertTrue((data_home / "icons/hicolor/512x512/apps/ru.ekkya.Studio.png").is_file())
+        self.assertTrue((data_home / "icons/hicolor/scalable/apps/ru.ekkya.Studio.svg").is_file())
         if shutil.which("gio"):
             record = self.root / "actual desktop launch.txt"
             launch_environment = environment.copy()

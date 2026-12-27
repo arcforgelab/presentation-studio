@@ -13,6 +13,17 @@ fn zefania_mixed_styles_cyrillic_entities_aliases_and_reopen() {
         let t = b.import_file(&fixture("synthetic-zefania.xml")).unwrap();
         assert_eq!(t.id, "synthetic-zef");
         assert_eq!(t.verse_count, 3);
+        let span = b
+            .span(&t.id, ("уч", 1, 2), ("Учебная книга", 2, 1))
+            .unwrap();
+        assert_eq!(span.len(), 2);
+        assert_eq!(span[1].chapter, 2);
+        assert!(b.span(&t.id, ("уч", 2, 1), ("уч", 1, 2)).is_err());
+        assert!(
+            b.span(&t.id, ("уч", 2, 1), ("уч", 4, 1))
+                .unwrap()
+                .is_empty()
+        );
         let verses = b.passage(&t.id, "уЧ", 1, 1, 2).unwrap();
         assert_eq!(verses[0].text, "Учебный свет & цвет освещает путь.");
         assert_eq!(

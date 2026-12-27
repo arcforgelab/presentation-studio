@@ -146,8 +146,8 @@ impl App {
         let mut export = false;
         let available = ctx.content_rect().shrink(12.0);
         egui::Window::new(tr(
-            "ProPresenter playlist editor",
-            "Редактор плейлиста ProPresenter",
+            "Imported playlist editor",
+            "Редактор импортированного плейлиста",
         ))
         .id(egui::Id::new("native-playlist-editor"))
         .open(&mut open)

@@ -9,6 +9,14 @@ use std::{
     time::Duration,
 };
 
+fn test_client() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(15)))
+        .build()
+        .into()
+}
+
 struct Running {
     process: Child,
     url: String,
@@ -42,7 +50,8 @@ impl Running {
         Self { process, url }
     }
     fn state(&self) -> LiveState {
-        ureq::get(format!("{}/state", self.url))
+        crate::test_client()
+            .get(format!("{}/state", self.url))
             .call()
             .unwrap()
             .body_mut()
@@ -50,7 +59,8 @@ impl Running {
             .unwrap()
     }
     fn apply(&self, command: Command) -> RuntimeReply {
-        ureq::post(format!("{}/command", self.url))
+        crate::test_client()
+            .post(format!("{}/command", self.url))
             .send_json(RuntimeRequest {
                 protocol_version: PROTOCOL_VERSION,
                 request_id: presenter_core::new_id(),
@@ -62,12 +72,14 @@ impl Running {
             .unwrap()
     }
     fn action(&self, path: &str) {
-        ureq::post(format!("{}{path}", self.url))
+        crate::test_client()
+            .post(format!("{}{path}", self.url))
             .send_empty()
             .unwrap();
     }
     fn automation_status(&self) -> serde_json::Value {
-        ureq::get(format!("{}/automation/status", self.url))
+        crate::test_client()
+            .get(format!("{}/automation/status", self.url))
             .call()
             .unwrap()
             .body_mut()
@@ -75,7 +87,8 @@ impl Running {
             .unwrap()
     }
     fn stop(&mut self) {
-        ureq::post(format!("{}/shutdown", self.url))
+        crate::test_client()
+            .post(format!("{}/shutdown", self.url))
             .send_empty()
             .unwrap();
         for _ in 0..100 {
@@ -96,6 +109,8 @@ fn headless_timeline_runs_without_operator_and_catalog_survives_restart() {
     let mut runtime = Running::start(directory.path());
     let message = |text: &str| Command::SetMessage { text: text.into() };
     let catalog = Catalog {
+        collections: Default::default(),
+        calendar_disabled: false,
         macros: vec![Macro {
             id: "macro".into(),
             name: "Message".into(),
@@ -126,7 +141,8 @@ fn headless_timeline_runs_without_operator_and_catalog_survives_restart() {
         }],
         schedules: vec![],
     };
-    ureq::put(format!("{}/automation", runtime.url))
+    crate::test_client()
+        .put(format!("{}/automation", runtime.url))
         .send_json(&catalog)
         .unwrap();
     runtime.action("/automation/macros/macro/trigger");
@@ -148,7 +164,8 @@ fn headless_timeline_runs_without_operator_and_catalog_survives_restart() {
     assert_eq!(runtime.automation_status()["engine"]["running"], false);
     runtime.stop();
     let mut restarted = Running::start(directory.path());
-    let restored: Catalog = ureq::get(format!("{}/automation", restarted.url))
+    let restored: Catalog = crate::test_client()
+        .get(format!("{}/automation", restarted.url))
         .call()
         .unwrap()
         .body_mut()
@@ -199,7 +216,8 @@ fn actual_output_process_survives_operator_disconnect_and_restores_show() {
             .accepted
     );
     assert!(
-        ureq::post(format!("{}/command", runtime.url))
+        crate::test_client()
+            .post(format!("{}/command", runtime.url))
             .send("not-json")
             .is_err()
     );

@@ -12,13 +12,13 @@ target/debug/presenter-media-worker --mmap /tmp/test.rgba --test-pattern
 The mmap path must not exist. The worker creates it with owner-only permissions on
 Unix and refuses to overwrite an existing channel. The supervising runtime removes
 the channel after killing and reaping its worker. GStreamer must be installed with
-the decoders needed for the input files; this crate does not bundle plugins yet.
+the decoders needed for source builds. The installers include private plugin directories.
 
-## Frame protocol v1
+## Frame protocol v2
 
 The file has a fixed size of `64 + 2 * (64 + 3840 * 2160 * 4)` bytes. The global
-64-byte header begins with ASCII `PRFRAME1`. Byte 8 is an atomic active-slot selector,
-0 or 1. Each slot has a 64-byte header followed by packed, row-major RGBA8 pixels:
+64-byte header begins with ASCII `PRFRAME2`. Byte 8 is an atomic active-slot selector,
+0 or 1. Each slot has a 64-byte header followed by packed, row-major planes.
 
 | Slot offset | Field |
 |---|---|
@@ -26,7 +26,10 @@ The file has a fixed size of `64 + 2 * (64 + 3840 * 2160 * 4)` bytes. The global
 | 8..12 | Little-endian u32 width |
 | 12..16 | Little-endian u32 height |
 | 16..24 | Little-endian u64 presentation timestamp in nanoseconds |
-| 64.. | Exactly width × height × 4 RGBA bytes |
+| 24 | 0 = RGBA, 1 = NV12, 2 = I420 |
+| 25 | Matrix. 1 for BT.601, 2 for BT.709, 3 for BT.2020 |
+| 26 | 1 for full range |
+| 64.. | Tightly packed planes, with rounded-up half dimensions for chroma |
 
 The sole producer takes an exclusive OS file lock, writes the **inactive** slot,
 publishes its selector with a release atomic store, and releases the lock. Consumers
@@ -35,10 +38,7 @@ and copy only a changed complete frame. An unchanged or busy channel returns Non
 Readers keep their last accepted frame. A worker killed during a write leaves the
 previous published slot intact. Dimensions are bounded to 3840×2160.
 
-This is a bounded CPU-copy transport. Hardware texture sharing, zero-copy GPU
-decoding, two simultaneous video layers, and guaranteed 4K latency are not yet
-implemented or certified. GStreamer clocks audio/video in each decoder pipeline;
-there is no central multi-worker audio mixer in this build.
+The renderer uploads a new frame once per source for the audience windows. A background change can hold one outgoing texture during a dissolve. The shared-memory protocol uses bounded CPU copies. Each reader assigns a process-local stream identifier so a new clip at the same resolution can start a dissolve. This identifier does not change the slot format. Background, announcement and audio channels are independent. See [transport](../../docs/MEDIA-TRANSPORT.md) for controls and limits.
 
 `cargo test -p presenter-media` covers completed frame transport, payload limits,
 and an interrupted inactive-slot write.

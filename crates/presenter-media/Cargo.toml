@@ -1,14 +1,16 @@
 [package]
 name = "presenter-media"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 rust-version.workspace = true
 
 [features]
 default = ["gstreamer"]
-gstreamer = ["dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+gstreamer = ["dep:presenter-core", "dep:image", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 
 [dependencies]
+presenter-core = { workspace=true, optional=true }
+image = { workspace=true, optional=true }
 anyhow = "1"
 fs2 = "0.4"
 memmap2 = "0.9"

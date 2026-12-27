@@ -1,6 +1,6 @@
 # Native development builds and packages
 
-These files prepare **unsigned builds** of Presentation Studio. Assembly does not change the user's installation. The Linux package includes an explicitly invoked per-user installer with menu and desktop integration. Linux, Windows and macOS are source targets; their acceptance status depends on a successful native build and actual output tests on each OS. Adding a CI job does not establish that the job has run successfully.
+For user installers, follow [INSTALLERS.md](INSTALLERS.md). This page also covers developer archives and the CI jobs. Generating an installer leaves the local installation untouched.
 
 The operator (`presenter`), independent output process (`presenter-runtime`) and decoder (`presenter-media-worker`) must remain together. Closing the operator intentionally leaves the output process running.
 
@@ -70,7 +70,7 @@ Use the SDK's matching `pkg-config` rather than a MinGW tool reporting incompati
 
 ### macOS
 
-Install Xcode Command Line Tools, Rust and a matching native GStreamer installation. The GStreamer Rust bindings document both the official runtime/development `.pkg` SDK and Homebrew. The official SDK is their recommended starting point; the Homebrew route used by CI must still pass the required checks.
+Install Xcode Command Line Tools, Rust and a matching native GStreamer installation. CI installs the official Universal 2 runtime and development packages so the resulting DMG includes both architectures. Homebrew is useful for local native builds.
 
 For the official framework SDK, start from a terminal with its tools first:
 
@@ -114,11 +114,9 @@ On Windows, use `python` if that is the registered command. The platform is infe
 
 - Linux: `bin/` contains the three executables; `launch.sh` starts the operator; `install.sh` registers a per-user application and icon. Optional `runtime/` carries the verified media runtime.
 - Windows: the three `.exe` files remain together at the bundle root.
-- macOS: `Presentation Studio Dev.app/Contents/MacOS/` contains the three executables and the plist is created from the development template.
+- macOS: `Ekkya Studio.app/Contents/MacOS/` contains the three executables and the plist is created from the development template.
 
-All variants include a bundle manifest, development-status notice and the DejaVu, Roboto and Phosphor font/icon licenses. A dependency notice directory is included when supplied. The `.app` is unsigned and unnotarized. Linux includes a media runtime only when `--runtime-dir` is supplied. Other variants retain external GStreamer dependencies. Notarization credentials and signing identities are never copied. Remaining host dependencies and native library references still require a compatible system; inspect both bundle and runtime manifests.
-
-Before a commercial release, implement and verify native library deployment, codec/plugin selection, complete license notices, platform signing/notarization, clean-machine installation, rollback and the requested output/performance matrix. The development archive does not satisfy those release gates.
+All layouts include a manifest, the two offline lessons and notices for the bundled fonts. The desktop installers also carry their own media dependencies. Use `--runtime-dir` on Linux and `native_runtime.py` for Windows and macOS. A bare `bundle.py` invocation creates a development tree which still needs the platform GStreamer installation. Check signing, codec rights, dependency notices and device support before public distribution.
 
 ## Continuous integration coverage
 
@@ -126,11 +124,14 @@ The workflow in `.github/workflows/native-builds.yml` prepares:
 
 | Job | Required checks | Artifact status |
 |---|---|---|
-| Ubuntu 24.04 | Full workspace tests/build, GStreamer base/good/bad/ugly/libav availability | Dependency-dependent development archive |
-| macOS 15 | Full native workspace tests/build with Homebrew GStreamer | Unsigned development `.app` wrapper; external native dependencies |
-| Windows 2025 MSVC | Workspace tests excluding GStreamer-enabled media package; portable media-transport tests; operator/runtime build | Explicitly partial operator/runtime artifact without the media worker |
+| Arch Linux x86_64 container | Workspace and packaging tests, isolated media runtime checks, installer integrity and startup | `native-linux` contains the Studio RUN installer |
+| Ubuntu 24.04 targeting Windows x64 | MinGW with GStreamer 1.26.10, PE dependency inspection, NSIS packaging | `native-windows` contains the Studio installer, standalone Migrator EXE and ZIP with instructions |
+| Windows 2025 | Silent installation of the actual MinGW package, worker startup, Migrator EXE/ZIP comparison, PowerShell syntax and portable MSVC tests | Tests the files from `native-windows` |
+| macOS 15 | Native tests, Intel and Apple silicon builds with GStreamer 1.28.9, ad hoc signature checks, verification of mounted DMG | `native-macos` contains the Studio DMG and Migrator ZIP |
 
-The Windows partial job does **not** qualify video playback or produce a complete distribution. The Windows native instructions above cover the intended full local build; a required full-worker CI job still needs a verified pinned SDK provisioning process. CI does not establish hardware-output behavior, 4K latency, four-hour stability, or user-visible compatibility with ProPresenter.
+Branch pushes, pull requests and manual runs produce build artifacts with a 14-day retention period. The release workflow calls the same build for version tags. Only the release workflow publishes files. The build jobs have read-only repository permissions and do not require the update signing key.
+
+The SDK filenames and SHA-256 checks live in [ci/sdk.sh](ci/sdk.sh). Update both runtime and development packages for a target together. [ci/package.sh](ci/package.sh) uses the same local packaging tools as the manual release process. Studio and Migrator are built separately so their graphics features are resolved independently. CI leaves hardware output, 4K latency, prolonged playback, publisher signatures and Apple notarization to separate checks.
 
 ## Dependency inventory
 

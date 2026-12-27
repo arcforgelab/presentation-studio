@@ -27,6 +27,7 @@ pub(crate) struct TextEngine {
     fonts: FontContext,
     layout: LayoutContext<[u8; 4]>,
     scale: ScaleContext,
+    family_names: Vec<String>,
 }
 
 impl Default for TextEngine {
@@ -49,11 +50,34 @@ impl Default for TextEngine {
             fonts,
             layout: LayoutContext::new(),
             scale: ScaleContext::new(),
+            family_names: Vec::new(),
         }
     }
 }
 
 impl TextEngine {
+    pub fn register_font(&mut self, bytes: std::sync::Arc<Vec<u8>>) -> bool {
+        self.family_names.clear();
+        !self
+            .fonts
+            .collection
+            .register_fonts(parley::fontique::Blob::new(bytes), None)
+            .is_empty()
+    }
+
+    pub fn families(&mut self) -> &[String] {
+        if self.family_names.is_empty() {
+            self.family_names = self
+                .fonts
+                .collection
+                .family_names()
+                .map(str::to_owned)
+                .collect();
+            self.family_names.sort_by_cached_key(|s| s.to_lowercase());
+            self.family_names.dedup();
+        }
+        &self.family_names
+    }
     fn layout(
         &mut self,
         text: &RichText,
@@ -77,6 +101,9 @@ impl TextEngine {
             FontStyle::Normal
         }));
         builder.push_default(StyleProperty::Brush(text.color));
+        builder.push_default(StyleProperty::LetterSpacing(
+            text.effects.tracking.clamp(-1024., 4096.),
+        ));
         builder.push_default(LineHeight::FontSizeRelative(
             if text.line_height.is_finite() {
                 text.line_height.clamp(0.1, 10.0)
@@ -93,6 +120,9 @@ impl TextEngine {
                 continue;
             }
             let range = display.source_to_display(span.start)..display.source_to_display(span.end);
+            if range.is_empty() {
+                continue;
+            }
             if let Some(color) = span.color {
                 builder.push(StyleProperty::Brush(color), range.clone());
             }
@@ -123,6 +153,7 @@ impl TextEngine {
                 TextAlign::Left => Alignment::Start,
                 TextAlign::Center => Alignment::Center,
                 TextAlign::Right => Alignment::End,
+                TextAlign::Justify => Alignment::Justify,
             },
             AlignmentOptions::default(),
         );
@@ -147,10 +178,10 @@ impl TextEngine {
             return (original, 1.0);
         }
         let fits = |layout: &Layout<[u8; 4]>| {
-            layout.height() <= height + 0.001
-                && layout
-                    .lines()
-                    .all(|line| line.metrics().advance <= width + 0.001)
+            // Parley lets trailing spaces hang past the wrap boundary. Counting
+            // their advance makes otherwise fitting lines fail at arbitrary
+            // scales and can shrink an entire parallel Bible column.
+            layout.height() <= height + 0.001 && layout.width() <= width + 0.001
         };
         let original_fits = fits(&original);
         if (text.fit == TextFit::Down && original_fits)
@@ -274,6 +305,30 @@ impl TextEngine {
                     .normalized_coords(run.normalized_coords().iter().map(|coord| coord.to_bits()))
                     .build();
                 let brush = glyph_run.style().brush;
+                if text.effects.underline || text.effects.strikethrough {
+                    let left = ((area.left + glyph_run.offset()) * scale).max(0.) as u32;
+                    let right = (((area.left + glyph_run.offset() + glyph_run.advance()) * scale)
+                        .ceil() as u32)
+                        .min(image.width());
+                    for (enabled, offset) in [
+                        (text.effects.underline, 0.105),
+                        (text.effects.strikethrough, -0.29),
+                    ] {
+                        if !enabled {
+                            continue;
+                        }
+                        let top = ((glyph_run.baseline() + y_offset + offset * run.font_size())
+                            * scale)
+                            .round() as i64;
+                        let thickness =
+                            (run.font_size() * scale / 18.).round().clamp(1., 256.) as i64;
+                        for y in top.max(0)..(top + thickness).min(image.height() as i64) {
+                            for x in left..right {
+                                image.get_pixel_mut(x, y as u32).blend(&Rgba(brush));
+                            }
+                        }
+                    }
+                }
                 let mut run_x = glyph_run.offset();
                 for glyph in glyph_run.glyphs() {
                     let x = (area.left + run_x + glyph.x) * scale;
@@ -344,6 +399,7 @@ impl TextEngine {
                 }
             }
         }
+        super::text_effects::composite(&mut image, &text.effects, scale);
         image
     }
 }
@@ -364,7 +420,10 @@ struct CaseChange {
 }
 impl<'a> DisplayText<'a> {
     fn new(text: &'a RichText) -> Self {
-        if text.capitalization == TextCapitalization::None {
+        use presenter_core::LineTransform;
+        if text.capitalization == TextCapitalization::None
+            && text.effects.transform == LineTransform::None
+        {
             return Self {
                 text: Cow::Borrowed(&text.text),
                 changes: vec![],
@@ -372,14 +431,56 @@ impl<'a> DisplayText<'a> {
         }
         let mut display = String::with_capacity(text.text.len());
         let mut changes = Vec::new();
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut start_word = true;
+        let mut prev_space = false;
+        let mut next_cluster = text.text.grapheme_indices(true).peekable();
         for (source_start, character) in text.text.char_indices() {
             let display_start = display.len();
-            let mut characters = 0;
-            for upper in character.to_uppercase() {
-                display.push(upper);
-                characters += 1;
+            let cluster = next_cluster.next_if(|(i, _)| *i == source_start).is_some();
+            let upper = match text.capitalization {
+                TextCapitalization::None => false,
+                TextCapitalization::AllCaps => true,
+                TextCapitalization::TitleCase | TextCapitalization::StartCase => start_word,
+            };
+            match text.effects.transform {
+                LineTransform::WordPerLine if character.is_whitespace() => {
+                    if !prev_space {
+                        display.push('\n');
+                    }
+                }
+                LineTransform::SingleLine if matches!(character, '\n' | '\r') => display.push(' '),
+                LineTransform::Replace if character == '\n' => {
+                    // Bound expansion independently of the input's newline count.
+                    if display.len() < text.text.len().saturating_add(1024 * 1024) {
+                        display.push_str(&text.effects.delimiter);
+                    } else {
+                        display.push(' ');
+                    }
+                }
+                _ => {
+                    if cluster
+                        && source_start != 0
+                        && text.effects.transform == LineTransform::CharacterPerLine
+                        && !character.is_whitespace()
+                        && !prev_space
+                    {
+                        display.push('\n');
+                    }
+                    if upper {
+                        display.extend(character.to_uppercase());
+                    } else if text.capitalization == TextCapitalization::TitleCase {
+                        display.extend(character.to_lowercase());
+                    } else {
+                        display.push(character);
+                    }
+                }
             }
-            if characters != 1 || display.len() - display_start != character.len_utf8() {
+            prev_space = character.is_whitespace();
+            start_word = prev_space || matches!(character, '-' | '–' | '—');
+            if display.len() - display_start != character.len_utf8()
+                || display[display_start..].chars().count() != 1
+            {
                 changes.push(CaseChange {
                     source_start,
                     source_end: source_start + character.len_utf8(),
@@ -716,6 +817,25 @@ mod fitting_tests {
                 .pixels()
                 .all(|p| p[3] == 0)
         );
+    }
+
+    #[test]
+    fn wrapping_spaces_do_not_shrink_text_that_visibly_fits_a_column() {
+        let mut engine = TextEngine::default();
+        let text = RichText {
+            text: "Kitob O‘qish uchun tanlangan kichik matn. ".repeat(4),
+            font_size: 44.,
+            fit: TextFit::Down,
+            align: TextAlign::Left,
+            ..Default::default()
+        };
+        for width in (420..580).step_by(4) {
+            let w = width as f32;
+            let natural = engine.measure(&text, w);
+            let fitted = engine.measure_fitted(&text, w, natural.height + 1.);
+            assert!(natural.width <= w + 0.001);
+            assert_eq!(fitted.font_scale, 1., "width {width}");
+        }
     }
 
     #[test]

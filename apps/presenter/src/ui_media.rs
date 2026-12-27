@@ -1,9 +1,20 @@
 //! Local Media and Audio bins. Source artwork belongs to imported media; the
-//! ProContent browser never treats a screenshot or an offline album as a service.
-use super::{BLUE, MediaFilter, icons::Icon, paint_thumbnail};
+//! Content browser never treats a screenshot or an offline album as a service.
+use super::{BLUE, MediaFilter, icons::Icon};
 use crate::*;
 use egui::{Align, Align2, Color32, FontId, RichText, Sense, Stroke, Ui, Vec2};
 use std::path::{Path, PathBuf};
+#[path = "audio_playlists.rs"]
+mod audio_playlists;
+#[path = "media_commands.rs"]
+mod commands;
+#[path = "import_queue.rs"]
+mod import_queue;
+#[path = "ui_media_inspector.rs"]
+mod inspector;
+#[path = "ui_media_markers.rs"]
+pub(in crate::ui) mod markers;
+pub(crate) use import_queue::AssetQueue;
 
 const SOURCE: Color32 = Color32::from_rgb(69, 69, 69);
 const CANVAS: Color32 = Color32::from_rgb(30, 30, 30);
@@ -15,14 +26,15 @@ const PURPLE: Color32 = Color32::from_rgb(152, 101, 244);
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MediaSource {
     #[default]
-    ProContent,
+    #[serde(alias = "pro_content")]
+    Catalog,
     All,
     Collection,
     VideoInputs,
 }
 #[derive(Clone)]
-struct MediaDrag {
-    asset: String,
+pub(super) struct MediaDrag {
+    pub asset: String,
 }
 #[derive(Clone, Copy)]
 enum ImportAction {
@@ -52,6 +64,16 @@ pub(crate) struct MediaUiState {
     expanded_collections: std::collections::HashSet<String>,
     catalog_search: String,
     audio_initialized: bool,
+    audio_collapsed: bool,
+    audio_split: f32,
+    #[serde(skip)]
+    audio_edit: Option<super::control_bin::Rename>,
+    #[serde(skip)]
+    audio_focus: bool,
+    #[serde(skip)]
+    audio_drag: Option<audio_playlists::PlaylistDrag>,
+    #[serde(skip)]
+    audio_cmd: Option<super::control_bin::Edit>,
     sources_collapsed: bool,
     catalog_collapsed: bool,
     #[serde(skip)]
@@ -68,6 +90,10 @@ pub(crate) struct MediaUiState {
     collection_regions: Vec<(egui::Rect, String, bool)>,
     #[serde(skip)]
     collection_dialog: Option<CollectionDialog>,
+    #[serde(skip)]
+    commands: commands::MediaCommands,
+    #[serde(skip)]
+    inspector: Option<inspector::Inspector>,
 }
 struct CollectionDialog {
     id: Option<String>,
@@ -78,7 +104,7 @@ struct CollectionDialog {
 impl Default for MediaUiState {
     fn default() -> Self {
         Self {
-            source: MediaSource::ProContent,
+            source: MediaSource::Catalog,
             selected_collection: None,
             audio_collection: None,
             selected_asset: None,
@@ -91,6 +117,12 @@ impl Default for MediaUiState {
             expanded_collections: std::collections::HashSet::new(),
             catalog_search: String::new(),
             audio_initialized: false,
+            audio_collapsed: false,
+            audio_split: 0.335,
+            audio_focus: false,
+            audio_drag: None,
+            audio_edit: None,
+            audio_cmd: None,
             sources_collapsed: false,
             catalog_collapsed: false,
             navigation_current: None,
@@ -100,10 +132,49 @@ impl Default for MediaUiState {
             audio_region: None,
             collection_regions: vec![],
             collection_dialog: None,
+            commands: Default::default(),
+            inspector: None,
         }
     }
 }
 impl MediaUiState {
+    pub(crate) fn activate_default_playlist(&mut self, workspace: &Workspace) {
+        if let Some(c) = workspace
+            .media_collections
+            .iter()
+            .find(|c| c.kind == MediaCollectionKind::Media)
+        {
+            self.source = MediaSource::Collection;
+            self.selected_collection = Some(c.id.clone());
+        }
+        self.audio_collection = workspace
+            .media_collections
+            .iter()
+            .find(|c| c.kind == MediaCollectionKind::Audio)
+            .map(|c| c.id.clone());
+        self.audio_initialized = true;
+    }
+
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.collection_dialog.is_some() || self.commands.dialog_open() || self.inspector.is_some()
+    }
+    pub(crate) fn media_focus(&mut self, ctx: &egui::Context) {
+        self.commands.reset_focus(ctx, self.media_region);
+    }
+    pub(crate) fn reset_drop_regions(&mut self) {
+        self.media_region = None;
+        self.audio_region = None;
+        self.collection_regions.clear();
+    }
+    fn media_collection(&self) -> Option<&str> {
+        match self.source {
+            MediaSource::Collection => self.selected_collection.as_deref(),
+            _ => None,
+        }
+    }
+    fn media_row_height(&self) -> f32 {
+        egui::remap_clamp(self.zoom, 100.0..=300.0, 16.0..=32.0)
+    }
     fn location(&self) -> MediaLocation {
         MediaLocation {
             source: self.source,
@@ -278,12 +349,18 @@ fn row_sized(
         16. * (height / 22.).sqrt(),
         color,
     );
-    let text = ui.painter().layout(
-        name.to_owned(),
-        FontId::proportional(12. * (height / 22.).sqrt()),
-        Color32::from_gray(230),
-        (width - 39. - indent).max(8.),
-    );
+    let large = matches!(icon, Icon::Catalog);
+    let font = if large {
+        FontId::new(13.5, egui::FontFamily::Name("studio-ui-bold".into()))
+    } else {
+        FontId::proportional(12.5 * (height / 22.).sqrt())
+    };
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(name.to_owned(), font, Color32::from_gray(230));
+    job.wrap.max_rows = 1;
+    job.wrap.max_width = (width - if large { 74. } else { 37. } - indent).max(8.);
+    job.wrap.overflow_character = Some('…');
+    let text = ui.painter().layout_job(job);
     ui.painter()
         .with_clip_rect(rect.shrink2(Vec2::new(4., 0.)))
         .galley(
@@ -334,6 +411,42 @@ fn local_ids(workspace: &Workspace, selected: Option<&str>, audio: bool) -> Vec<
                 .map(|a| a.id.clone())
                 .collect()
         })
+}
+// Keep the visible list and the previous/next background actions in the
+// same order. Looking up every playlist entry with a linear scan makes
+// even an unfiltered library quadratic on every frame.
+fn filtered_media<'a>(
+    workspace: &'a Workspace,
+    state: &MediaUiState,
+    filter: MediaFilter,
+    search: &str,
+) -> Vec<&'a MediaAsset> {
+    let query = search.trim().to_lowercase();
+    let matches = |asset: &&MediaAsset| {
+        filter.accepts(&asset.kind)
+            && (query.is_empty() || asset.name.to_lowercase().contains(&query))
+    };
+    let Some(id) = state.media_collection() else {
+        return workspace.media.iter().filter(matches).collect();
+    };
+    let Some(collection) = workspace
+        .media_collections
+        .iter()
+        .find(|c| c.id == id && c.kind == MediaCollectionKind::Media)
+    else {
+        return Vec::new();
+    };
+    let by_id: std::collections::HashMap<_, _> = workspace
+        .media
+        .iter()
+        .map(|asset| (asset.id.as_str(), asset))
+        .collect();
+    collection
+        .asset_ids
+        .iter()
+        .filter_map(|key| by_id.get(key.as_str()).copied())
+        .filter(matches)
+        .collect()
 }
 fn move_id(ids: &mut [String], id: &str, delta: isize) -> bool {
     let Some(index) = ids.iter().position(|i| i == id) else {
@@ -441,15 +554,28 @@ impl App {
         }
         let mut state = std::mem::take(&mut self.media_ui);
         state.collection_regions.retain(|(_, _, audio)| *audio);
-        if state
-            .selected_collection
-            .as_ref()
-            .is_some_and(|id| !self.workspace.media_collections.iter().any(|c| &c.id == id))
-        {
+        state.zoom = state.zoom.clamp(100., 300.);
+        if !state.media_collection().is_some_and(|id| {
+            self.workspace
+                .media_collections
+                .iter()
+                .any(|c| c.id == id && c.kind == MediaCollectionKind::Media)
+        }) {
             state.selected_collection = None;
             if state.source == MediaSource::Collection {
                 state.source = MediaSource::All;
             }
+        }
+        if state.navigation_current.is_none()
+            && state.source == MediaSource::Catalog
+            && !self
+                .workspace
+                .media_collections
+                .iter()
+                .any(|c| c.kind == MediaCollectionKind::Media)
+        {
+            state.source = MediaSource::All;
+            state.selected_collection = None;
         }
         state.prune_navigation(&self.workspace.media_collections);
         state.record_navigation();
@@ -457,7 +583,7 @@ impl App {
             .resizable(true)
             .default_size(self.ui_state.media_height)
             .min_size(180.)
-            .max_size((root.available_height() * 0.60).max(180.))
+            .max_size((root.available_height() * 0.44).max(180.))
             .frame(egui::Frame::new().fill(CANVAS).inner_margin(0))
             .show(root, |ui| {
                 let area = ui.max_rect();
@@ -521,62 +647,106 @@ impl App {
                 ui.add_space(3.);
                 ui.horizontal(|ui| {
                     ui.add_space(6.);
-                    header(ui, self.tr("MEDIA", "МЕДИА"));
+                    header(
+                        ui,
+                        self.tr(
+                            "MEDIA",
+                            if self.ui_state.desktop_layout {
+                                "МУЛЬТИМЕДИА"
+                            } else {
+                                "МЕДИА"
+                            },
+                        ),
+                    );
                 });
                 let response = row(
                     ui,
-                    Icon::ProContent,
-                    "ProContent",
+                    Icon::Catalog,
+                    self.tr("Ekkya Content", "Контент Ekkya"),
                     false,
                     PURPLE,
                     0,
                 );
-                Icon::Globe.paint(ui,response.rect.right_center()-Vec2::new(25.,0.),13.,MUTED);
-                (if state.catalog_collapsed { Icon::ChevronRight } else { Icon::ChevronDown })
-                    .paint(ui,response.rect.right_center()-Vec2::new(9.,0.),12.,MUTED);
-                response.clone().on_hover_text(self.tr("ProContent is not connected. Browse collections already available on this computer.","ProContent не подключён. Доступны коллекции, сохранённые на этом компьютере."));
+                Icon::Globe.paint(
+                    ui,
+                    response.rect.right_center() - Vec2::new(25., 0.),
+                    13.,
+                    MUTED,
+                );
+                (if state.catalog_collapsed {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                })
+                .paint(
+                    ui,
+                    response.rect.right_center() - Vec2::new(9., 0.),
+                    12.,
+                    MUTED,
+                );
+                response.clone().on_hover_text(self.tr(
+                    "Browse collections saved on this computer.",
+                    "Коллекции на этом компьютере.",
+                ));
                 if response.clicked() {
-                    if response.interact_pointer_pos().is_some_and(|p| p.x > response.rect.right()-18.) {
+                    if response
+                        .interact_pointer_pos()
+                        .is_some_and(|p| p.x > response.rect.right() - 18.)
+                    {
                         state.catalog_collapsed = !state.catalog_collapsed;
                     } else {
-                        state.source = MediaSource::ProContent;
+                        state.source = MediaSource::Catalog;
                         state.selected_collection = None;
                     }
                 }
                 if !state.catalog_collapsed {
-                ui.horizontal(|ui| {
-                    search_style(ui);
-                    ui.add_space(23.);
-                    ui.add_sized(
-                        [ui.available_width() - 12., 21.],
-                        egui::TextEdit::singleline(&mut state.catalog_search)
-                            .hint_text(self.tr("Search content", "Поиск контента"))
-                            .font(egui::TextStyle::Small),
-                    );
-                });
-                for (category, icon, en, ru) in [
-                    ("New", Icon::Sparkle, "New", "Новое"),
-                    ("Motion Graphics", Icon::Lightning, "Motion Graphics", "Анимация"),
-                    ("Cinematic", Icon::Star, "Cinematic", "Кино"),
-                    ("Free", Icon::Heart, "Free", "Бесплатное"),
-                    ("The Chosen", Icon::Bible, "The Chosen", "The Chosen"),
-                ] {
-                    if row(
-                        ui,
-                        icon,
-                        self.tr(en, ru),
-                        state.source == MediaSource::ProContent
-                            && state.catalog_category == category,
-                        MUTED,
-                        1,
-                    )
-                    .clicked()
-                    {
-                        state.source = MediaSource::ProContent;
-                        state.catalog_category = category.into();
-                        state.selected_collection = None;
+                    ui.horizontal(|ui| {
+                        search_style(ui);
+                        ui.add_space(23.);
+                        let search = ui.add_sized(
+                            [ui.available_width() - 12., 21.],
+                            egui::TextEdit::singleline(&mut state.catalog_search)
+                                .hint_text(self.tr("Search content", "Поиск контента"))
+                                .font(egui::TextStyle::Small),
+                        );
+                        if search.changed() {
+                            state.source = MediaSource::Catalog;
+                            state.selected_collection = None;
+                        }
+                    });
+                    for (category, icon, en, ru) in [
+                        ("New", Icon::Sparkle, "New", "Новое"),
+                        (
+                            "Motion Graphics",
+                            Icon::Lightning,
+                            "Motion Graphics",
+                            "Анимация",
+                        ),
+                        ("Cinematic", Icon::Star, "Cinematic", "Кино"),
+                        ("Free", Icon::Heart, "Free", "Бесплатное"),
+                        ("The Chosen", Icon::Bible, "The Chosen", "The Chosen"),
+                        ("Creators", Icon::Star, "Creators", "Создатели"),
+                    ] {
+                        if row(
+                            ui,
+                            icon,
+                            if self.ui_state.desktop_layout {
+                                en
+                            } else {
+                                self.tr(en, ru)
+                            },
+                            state.source == MediaSource::Catalog
+                                && state.catalog_category == category,
+                            MUTED,
+                            1,
+                        )
+                        .clicked()
+                        {
+                            state.source = MediaSource::Catalog;
+                            state.catalog_category = category.into();
+                            state.selected_collection = None;
+                        }
                     }
-                }
                 }
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 27.).max(60.);
@@ -601,7 +771,7 @@ impl App {
                         });
                     }
                 });
-                if self.workspace.media_collections.iter().all(|c|c.kind!=MediaCollectionKind::Media)&&row(
+                if row(
                     ui,
                     Icon::Media,
                     self.tr("All Media", "Все медиа"),
@@ -628,19 +798,57 @@ impl App {
                     .map(|(c, d)| (c.clone(), d))
                     .collect();
                 for (collection, depth) in collections {
-                    let has_children=self.workspace.media_collections.iter().any(|c|c.parent_id.as_deref()==Some(&collection.id));
+                    let has_children = self
+                        .workspace
+                        .media_collections
+                        .iter()
+                        .any(|c| c.parent_id.as_deref() == Some(&collection.id));
                     let response = row(
                         ui,
-                        if has_children{Icon::Folder}else{Icon::Playlist},
+                        if has_children {
+                            Icon::Folder
+                        } else {
+                            Icon::Playlist
+                        },
                         &collection.name,
                         state.source == MediaSource::Collection
                             && state.selected_collection.as_deref() == Some(&collection.id),
                         MUTED,
                         depth + 1,
                     );
-                    if has_children{(if state.expanded_collections.contains(&collection.id){Icon::ChevronDown}else{Icon::ChevronRight}).paint(ui,response.rect.left_center()+Vec2::new(7.+depth as f32*13.,0.),11.,MUTED);}
-                    state.collection_regions.push((response.rect,collection.id.clone(),false));
-                    if response.clicked(){if has_children&&response.interact_pointer_pos().is_some_and(|p|p.x<response.rect.left()+18.+depth as f32*13.){if !state.expanded_collections.remove(&collection.id){state.expanded_collections.insert(collection.id.clone());}}else{state.source=MediaSource::Collection;state.selected_collection=Some(collection.id.clone());}}
+                    if has_children {
+                        (if state.expanded_collections.contains(&collection.id) {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        })
+                        .paint(
+                            ui,
+                            response.rect.left_center() + Vec2::new(7. + depth as f32 * 13., 0.),
+                            11.,
+                            MUTED,
+                        );
+                    }
+                    let target = response.rect.intersect(ui.clip_rect());
+                    if target.is_positive() {
+                        state
+                            .collection_regions
+                            .push((target, collection.id.clone(), false));
+                    }
+                    if response.clicked() {
+                        if has_children
+                            && response.interact_pointer_pos().is_some_and(|p| {
+                                p.x < response.rect.left() + 18. + depth as f32 * 13.
+                            })
+                        {
+                            if !state.expanded_collections.remove(&collection.id) {
+                                state.expanded_collections.insert(collection.id.clone());
+                            }
+                        } else {
+                            state.source = MediaSource::Collection;
+                            state.selected_collection = Some(collection.id.clone());
+                        }
+                    }
                     self.collection_context(&response, &collection, state);
                     self.asset_drop(&response, &collection.id, None);
                 }
@@ -662,8 +870,18 @@ impl App {
     fn media_content(&mut self, ui: &mut Ui, state: &mut MediaUiState) {
         ui.spacing_mut().item_spacing = Vec2::new(0., 0.);
         let rect = ui.max_rect();
-        let breadcrumb = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), 27.));
-        let footer_height = if state.source == MediaSource::ProContent {
+        let breadcrumb = egui::Rect::from_min_size(
+            rect.min,
+            Vec2::new(
+                rect.width(),
+                if self.ui_state.desktop_layout {
+                    31.
+                } else {
+                    27.
+                },
+            ),
+        );
+        let footer_height = if state.source == MediaSource::Catalog {
             0.
         } else {
             25.
@@ -724,8 +942,10 @@ impl App {
                 }
                 ui.add_space(3.);
                 match state.source {
-                    MediaSource::ProContent => {
-                        ui.label("ProContent");
+                    MediaSource::Catalog => {
+                        let (icon, _) = ui.allocate_exact_size(Vec2::splat(16.), Sense::hover());
+                        Icon::Catalog.paint(ui, icon.center(), 15., PURPLE);
+                        ui.label(self.tr("Ekkya Content", "Контент Ekkya"));
                         ui.label(Icon::ChevronRight.text(13.).color(MUTED));
                         let category_icon = match state.catalog_category.as_str() {
                             "Motion Graphics" => Icon::Lightning,
@@ -738,6 +958,8 @@ impl App {
                         ui.label(self.catalog_label(&state.catalog_category));
                     }
                     MediaSource::Collection => {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(16.), Sense::hover());
+                        Icon::Playlist.paint(ui, r.center(), 16., PURPLE);
                         ui.label(self.tr("Playlists", "Плейлисты"));
                         ui.label(Icon::ChevronRight.text(13.).color(MUTED));
                         ui.add(
@@ -766,20 +988,62 @@ impl App {
                 }
             },
         );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(Align::Min)),|ui|{
-            if state.source==MediaSource::ProContent {self.catalog_content(ui,state);}
-            else if state.source==MediaSource::VideoInputs {self.bin_empty(ui,Icon::Video,self.tr("No video inputs configured","Видеовходы не настроены"),self.tr("System capture and hardware inputs require an available device adapter.","Для захвата нужен доступный адаптер устройства."),ImportAction::None,state);}
-            else {
-                let ids=local_ids(&self.workspace,state.selected_collection.as_deref(),false);let query=self.media_search.to_lowercase();let filter=self.ui_state.media_filter;
-                let assets:Vec<_>=ids.iter().filter_map(|id|self.workspace.media.iter().find(|a|&a.id==id)).filter(|a|filter.accepts(&a.kind)&&a.name.to_lowercase().contains(&query)).cloned().collect();
-                self.media_assets(ui,state,&assets,false);
-            }
-        });
-        if state.source == MediaSource::ProContent {
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(body)
+                .layout(egui::Layout::top_down(Align::Min)),
+            |ui| {
+                ui.set_clip_rect(body.intersect(ui.clip_rect()));
+                match state.source {
+                    MediaSource::Catalog => self.catalog_content(ui, state),
+                    MediaSource::VideoInputs => self.bin_empty(
+                        ui,
+                        Icon::Video,
+                        self.tr("No video inputs configured", "Видеовходы не настроены"),
+                        self.tr(
+                            "System capture and hardware inputs require an available device adapter.",
+                            "Для захвата нужен доступный адаптер устройства.",
+                        ),
+                        ImportAction::None,
+                        state,
+                    ),
+                    MediaSource::Collection | MediaSource::All => {
+                        let filter = self.ui_state.media_filter;
+                        let assets: Vec<_> =
+                            filtered_media(&self.workspace, state, filter, &self.media_search)
+                                .into_iter()
+                                .cloned()
+                                .collect();
+                        if assets.is_empty()
+                            && (filter != MediaFilter::All || !self.media_search.trim().is_empty())
+                        {
+                            let clear = egui::Rect::from_center_size(
+                                body.center(),
+                                Vec2::new(body.width().min(270.), 28.),
+                            );
+                            let label = self.tr(
+                                "No matches · Clear filters",
+                                "Ничего не найдено · Сбросить фильтры",
+                            );
+                            if ui.place(clear, egui::Button::new(label)).clicked() {
+                                self.media_search.clear();
+                                self.ui_state.media_filter = MediaFilter::All;
+                            }
+                        } else {
+                            self.media_assets(ui, state, &assets, false);
+                        }
+                    }
+                }
+            },
+        );
+        if state.source == MediaSource::Catalog {
             return;
         }
-        ui.painter()
-            .rect_filled(footer, 0., Color32::from_rgb(44, 44, 44));
+        ui.painter().rect_filled(
+            footer,
+            0.,
+            Color32::from_gray(if self.ui_state.desktop_layout { 30 } else { 44 }),
+        );
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(footer.shrink2(Vec2::new(5., 1.)))
@@ -791,27 +1055,47 @@ impl App {
                 {
                     self.import_bin_dialog(state, false);
                 }
-                let mut seconds = self.client.snapshot().state.transition_ms as f32 / 1000.;
-                let transition = ui.add(
-                    egui::DragValue::new(&mut seconds)
-                        .range(0.0..=60.0)
-                        .speed(0.05)
-                        .fixed_decimals(1)
-                        .suffix("s"),
-                );
-                if transition.changed() {
-                    self.client.command(Command::SetTransition {
-                        milliseconds: (seconds * 1000.).round() as u32,
-                    });
+                if self.ui_state.desktop_layout && ui.available_width() >= 500. {
+                    ui.add_space(6.);
+                    self.media_transition_controls(ui);
+                    let gap = footer.center().x - 100. - ui.next_widget_position().x;
+                    ui.add_space(gap.max(0.).min((ui.available_width() - 440.).max(0.)));
+                } else {
+                    let mut seconds =
+                        self.client.snapshot().state.media_transition_ms as f32 / 1000.;
+                    let transition = ui.add(
+                        egui::DragValue::new(&mut seconds)
+                            .range(0.0..=60.0)
+                            .speed(0.05)
+                            .fixed_decimals(1)
+                            .suffix("s"),
+                    );
+                    if transition.changed() {
+                        self.client.command(Command::SetMediaTransition {
+                            milliseconds: (seconds * 1000.).round() as u32,
+                        });
+                    }
+                    transition.on_hover_text(self.tr("Media transition", "Переход медиа"));
                 }
-                transition.on_hover_text(self.tr("Global transition", "Общий переход"));
-                let hint = self.tr("Filter", "Фильтр");
-                search_field(
-                    ui,
-                    &mut self.media_search,
-                    ui.available_width().min(170.) - 1.,
-                    hint,
-                );
+                if self.ui_state.desktop_layout {
+                    ui.spacing_mut().item_spacing.x = 4.;
+                    let width = (ui.available_width() - 240.).clamp(65., 200.);
+                    let (field, _) = ui.allocate_exact_size(Vec2::new(width, 21.), Sense::hover());
+                    super::control_bin::filter(
+                        ui,
+                        field,
+                        &mut self.media_search,
+                        self.workspace.language == "ru",
+                    );
+                } else {
+                    let hint = self.tr("Filter", "Фильтр");
+                    search_field(
+                        ui,
+                        &mut self.media_search,
+                        (ui.available_width() - 201.).clamp(65., 170.),
+                        hint,
+                    );
+                }
                 egui::ComboBox::from_id_salt("media_kind_filter")
                     .width(70.)
                     .selected_text(match self.ui_state.media_filter {
@@ -832,6 +1116,35 @@ impl App {
                         }
                     });
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    if self.ui_state.desktop_layout {
+                        super::grid::zoom_control(
+                            ui,
+                            &mut state.zoom,
+                            100.0..=300.0,
+                            self.tr("Cue size", "Размер миниатюр"),
+                        );
+                        for (list, icon, en, ru) in [
+                            (true, Icon::Table, "List view", "Список"),
+                            (false, Icon::Grid, "Grid view", "Сетка"),
+                        ] {
+                            if super::grid::footer_icon(
+                                ui,
+                                en,
+                                icon,
+                                self.tr(en, ru),
+                                if list == state.media_list {
+                                    BLUE
+                                } else {
+                                    MUTED
+                                },
+                            )
+                            .clicked()
+                            {
+                                state.media_list = list;
+                            }
+                        }
+                        return;
+                    }
                     ui.add_sized(
                         [70., 18.],
                         egui::Slider::new(&mut state.zoom, 100.0..=300.0).show_value(false),
@@ -882,8 +1195,8 @@ impl App {
                             "No local collection matches",
                             "Подходящих локальных коллекций нет",
                         ),
-                        self.tr("ProContent is not connected", "ProContent не подключён"),
-                        ImportAction::None,
+                        self.tr("Import local media", "Импортировать медиафайлы"),
+                        ImportAction::Media,
                         state,
                     );
                     return;
@@ -891,8 +1204,13 @@ impl App {
                 for (name, collections) in sections {
                     ui.add_space(6.);
                     ui.horizontal(|ui| {
-                        ui.add_space(12.);
-                        ui.label(RichText::new(name).size(16.));
+                        ui.add_space(28.);
+                        let label = if name == "Local collections" {
+                            self.tr("Local collections", "Локальные коллекции")
+                        } else {
+                            &name
+                        };
+                        ui.label(RichText::new(label).size(16.));
                     });
                     self.album_cards(ui, state, &collections);
                 }
@@ -906,7 +1224,7 @@ impl App {
     ) {
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(18., 12.);
+            ui.spacing_mut().item_spacing = Vec2::new(24., 12.);
             ui.add_space(40.);
             let width = state.zoom.min((ui.available_width() - 16.).max(90.));
             for collection in collections {
@@ -923,7 +1241,7 @@ impl App {
                             .asset_ids
                             .iter()
                             .filter_map(|id| self.workspace.media.iter().find(|a| &a.id == id))
-                            .find(|a| a.kind == MediaKind::Image)
+                            .find(|a| a.kind != MediaKind::Audio)
                             .cloned();
                         if let Some(cover) = cover {
                             self.paint_media_image(ui, rect, &cover);
@@ -934,11 +1252,12 @@ impl App {
                             state.source = MediaSource::Collection;
                             state.selected_collection = Some(collection.id.clone());
                         }
-                        state.collection_regions.push((
-                            response.rect,
-                            collection.id.clone(),
-                            false,
-                        ));
+                        let target = response.rect.intersect(ui.clip_rect());
+                        if target.is_positive() {
+                            state
+                                .collection_regions
+                                .push((target, collection.id.clone(), false));
+                        }
                         self.collection_context(&response, collection, state);
                         self.asset_drop(&response, &collection.id, None);
                         ui.add_sized(
@@ -957,31 +1276,19 @@ impl App {
         if !ui.is_rect_visible(rect) {
             return;
         }
-        let mut slide = Slide::text("", "", "");
-        slide.objects = vec![SlideObject {
-            id: asset.id.clone(),
-            name: asset.name.clone(),
-            rect: presenter_core::Rect {
-                x: 0.,
-                y: 0.,
-                width: 1920.,
-                height: 1080.,
-            },
-            rotation: 0.,
-            visible: true,
-            fill: None,
-            content: ObjectContent::Image {
-                path: asset.path.clone(),
-                opacity: 1.,
-            },
-        }];
-        paint_thumbnail(
-            &mut self.renderer,
+        if !self.posters.paint(
             ui,
             rect,
-            &slide,
-            &RenderOptions::default(),
-        );
+            asset,
+            if self.ui_state.desktop_layout { 0. } else { 7. },
+        ) {
+            let icon = match asset.kind {
+                MediaKind::Video => Icon::Video,
+                MediaKind::Audio => Icon::Audio,
+                MediaKind::Image => Icon::Media,
+            };
+            icon.paint(ui, rect.center(), 34., MUTED);
+        }
     }
     fn media_assets(
         &mut self,
@@ -1016,7 +1323,14 @@ impl App {
             );
             return;
         }
-        let live = self.client.snapshot().state.media.map(|a| a.id);
+        let live = self.client.snapshot().state;
+        let is_live = |id: &str| {
+            live.media
+                .iter()
+                .chain(live.audio.iter())
+                .chain(live.announcement_media.iter())
+                .any(|asset| asset.id == id)
+        };
         egui::ScrollArea::vertical()
             .id_salt(if audio { "audio_cues" } else { "media_cues" })
             .auto_shrink([false, false])
@@ -1034,80 +1348,178 @@ impl App {
                             },
                             &asset.name,
                             state.selected_asset.as_deref() == Some(&asset.id),
-                            if live.as_deref() == Some(&asset.id) {
-                                BLUE
-                            } else {
-                                MUTED
-                            },
+                            if is_live(&asset.id) { BLUE } else { MUTED },
                             0,
-                            if audio { 22. * state.audio_zoom } else { 22. },
+                            if audio {
+                                22. * state.audio_zoom
+                            } else {
+                                state.media_row_height()
+                            },
                         );
                         self.asset_response(ui, &response, asset, state, audio);
                     }
                 } else {
-                    ui.add_space(10.);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(12., 10.);
-                        ui.add_space(12.);
-                        let width = state.zoom.min((ui.available_width() - 14.).max(90.));
-                        for asset in assets {
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(width, width * 0.5625 + 21.),
-                                egui::Layout::top_down(Align::Center),
-                                |ui| {
-                                    let (rect, response) = ui.allocate_exact_size(
-                                        Vec2::new(width, width * 0.5625),
-                                        Sense::click_and_drag(),
-                                    );
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        2.,
-                                        Color32::from_rgb(24, 24, 24),
-                                    );
-                                    if asset.kind == MediaKind::Image {
-                                        self.paint_media_image(ui, rect, asset);
-                                    } else {
-                                        (if asset.kind == MediaKind::Audio {
-                                            Icon::Audio
-                                        } else {
-                                            Icon::Video
-                                        })
-                                        .paint(
-                                            ui,
-                                            rect.center(),
-                                            34.,
-                                            MUTED,
-                                        );
-                                    }
-                                    if live.as_deref() == Some(&asset.id)
-                                        || state.selected_asset.as_deref() == Some(&asset.id)
-                                    {
-                                        ui.painter().rect_stroke(
-                                            rect,
-                                            2.,
-                                            Stroke::new(
-                                                2.,
-                                                if live.as_deref() == Some(&asset.id) {
-                                                    Color32::from_rgb(244, 139, 36)
-                                                } else {
-                                                    BLUE
-                                                },
-                                            ),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    }
-                                    self.asset_response(ui, &response, asset, state, audio);
-                                    ui.add_sized(
-                                        [width, 18.],
-                                        egui::Label::new(RichText::new(&asset.name).size(11.))
-                                            .truncate(),
-                                    );
-                                },
-                            );
+                    let desktop = self.ui_state.desktop_layout;
+                    let border = if desktop { 6. } else { 0. };
+                    let gap = if desktop { 0. } else { 12. };
+                    let available = (ui.available_width() - gap * 2.).max(76.);
+                    let width = (state.zoom + 2. * border).min(available);
+                    let height = (width - 2. * border) * 0.5625 + 2. * border + 18.;
+                    let columns = (((available + gap) / (width + gap)).floor() as usize).max(1);
+                    if !desktop {
+                        ui.add_space(10.);
+                    }
+                    for (row, chunk) in assets.chunks(columns).enumerate() {
+                        let (line, _) =
+                            ui.allocate_exact_size(egui::vec2(available, height), Sense::hover());
+                        if !ui.is_rect_visible(line) {
+                            continue;
                         }
-                    });
+                        for (col, asset) in chunk.iter().enumerate() {
+                            let tile = egui::Rect::from_min_size(
+                                line.min + egui::vec2(gap + col as f32 * (width + gap), 0.),
+                                egui::vec2(width, height),
+                            );
+                            let response = ui.interact(
+                                tile,
+                                ui.id().with(("media-item", &asset.id)),
+                                Sense::click_and_drag(),
+                            );
+                            let rect = egui::Rect::from_min_size(
+                                tile.min + Vec2::splat(border),
+                                egui::vec2(width - 2. * border, height - 2. * border - 18.),
+                            );
+                            let active = is_live(&asset.id);
+                            let selected = state.selected_asset.as_deref() == Some(&asset.id);
+                            if selected && desktop && !active {
+                                ui.painter()
+                                    .rect_filled(tile, 0., Color32::from_rgb(0, 120, 215));
+                            } else if response.hovered() && !active {
+                                ui.painter().rect_filled(tile, 0., Color32::from_gray(57));
+                            }
+                            if desktop {
+                                super::checkerboard(ui, rect);
+                            } else {
+                                ui.painter().rect_filled(rect, 2., Color32::from_gray(24));
+                            }
+                            self.paint_media_image(ui, rect, asset);
+                            if asset.kind == MediaKind::Video || asset.kind == MediaKind::Audio {
+                                let badge = egui::Rect::from_min_size(
+                                    rect.min + Vec2::splat(4.),
+                                    Vec2::splat(18.),
+                                );
+                                ui.painter()
+                                    .rect_filled(badge, 3., Color32::from_black_alpha(165));
+                                (if asset.kind == MediaKind::Video {
+                                    Icon::Video
+                                } else {
+                                    Icon::Audio
+                                })
+                                .paint(
+                                    ui,
+                                    badge.center(),
+                                    14.,
+                                    Color32::WHITE,
+                                );
+                            }
+                            if active || (selected && !desktop) {
+                                ui.painter().rect_stroke(
+                                    rect.expand(if desktop { 4. } else { 0. }),
+                                    1.,
+                                    Stroke::new(
+                                        2.,
+                                        if active {
+                                            Color32::from_rgb(244, 139, 36)
+                                        } else {
+                                            BLUE
+                                        },
+                                    ),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            let label = egui::Rect::from_min_max(
+                                tile.left_bottom() + egui::vec2(border, -18.),
+                                tile.max - egui::vec2(border, 0.),
+                            );
+                            let pen = ui.painter().with_clip_rect(label.intersect(ui.clip_rect()));
+                            let color = if selected && !active {
+                                Color32::WHITE
+                            } else {
+                                MUTED
+                            };
+                            if desktop {
+                                pen.text(
+                                    label.left_center(),
+                                    Align2::LEFT_CENTER,
+                                    1 + row * columns + col,
+                                    FontId::proportional(11.),
+                                    color,
+                                );
+                                pen.text(
+                                    label.left_center() + egui::vec2(16., 0.),
+                                    Align2::LEFT_CENTER,
+                                    commands::title(asset),
+                                    FontId::proportional(10.),
+                                    color,
+                                );
+                            } else {
+                                pen.text(
+                                    label.center(),
+                                    Align2::CENTER_CENTER,
+                                    &asset.name,
+                                    FontId::proportional(11.),
+                                    color,
+                                );
+                            }
+                            self.asset_response(ui, &response, asset, state, audio);
+                        }
+                    }
                 }
             });
+    }
+    pub(crate) fn background_step(&self, direction: isize) -> Option<MediaAsset> {
+        let mut assets = filtered_media(
+            &self.workspace,
+            &self.media_ui,
+            self.ui_state.media_filter,
+            &self.media_search,
+        );
+        assets.retain(|asset| asset.kind != MediaKind::Audio);
+        let id = self
+            .client
+            .snapshot()
+            .state
+            .media
+            .map(|a| a.id)
+            .or_else(|| self.media_ui.selected_asset.clone());
+        let next = match assets.iter().position(|a| Some(&a.id) == id.as_ref()) {
+            Some(i) => i.checked_add_signed(direction)?,
+            None if direction > 0 => 0,
+            None => assets.len().checked_sub(1)?,
+        };
+        assets.get(next).copied().cloned()
+    }
+    pub(crate) fn take_media(&mut self, asset: &MediaAsset) {
+        let collection = self.media_ui.media_collection().map(str::to_owned);
+        self.take_bin_item(asset, collection);
+    }
+    fn take_bin_item(&mut self, asset: &MediaAsset, collection: Option<String>) {
+        use presenter_media::transport::Channel;
+        self.ui_state.transport = if asset.kind == MediaKind::Audio {
+            Channel::Audio
+        } else {
+            Channel::Background
+        };
+        self.ui_state.transport_focus = None;
+        // Submit a dirty library before a sequence resolves the next cue.
+        // The first item still owns its own snapshot for immediate playback.
+        if self.dirty && !asset.looping && asset.presentation.next != MediaNext::None {
+            self.client.workspace(&self.workspace);
+        }
+        self.client.command(Command::PlayBinMedia {
+            media: asset.clone(),
+            collection,
+        });
     }
     fn asset_response(
         &mut self,
@@ -1117,11 +1529,33 @@ impl App {
         state: &mut MediaUiState,
         audio: bool,
     ) {
-        if response.clicked() {
+        let modifiers = response.ctx.input(|i| i.modifiers);
+        let was_selected = state.selected_asset.as_deref() == Some(&asset.id);
+        if response.clicked() || response.secondary_clicked() {
             state.selected_asset = Some(asset.id.clone());
-            self.client.command(Command::SetMedia {
-                media: Some(asset.clone()),
-            });
+            state.commands.focused = !audio;
+            state.audio_focus = false;
+        }
+        let collection = if audio {
+            state.audio_collection.clone()
+        } else {
+            state.media_collection().map(str::to_owned)
+        };
+        let select_only = modifiers.command
+            || modifiers.ctrl
+            || modifiers.shift
+            || (was_selected && response.double_clicked());
+        if response.clicked() && !select_only {
+            if asset.kind == MediaKind::Video && self.workspace.settings.alt_pause && modifiers.alt
+            {
+                self.ui_state.transport = presenter_media::transport::Channel::Background;
+                self.ui_state.transport_focus = Some(asset.id.clone());
+                self.client.command(Command::CueVideo {
+                    media: asset.clone(),
+                });
+            } else {
+                self.take_bin_item(asset, collection.clone());
+            }
         }
         response.dnd_set_drag_payload(MediaDrag {
             asset: asset.id.clone(),
@@ -1132,29 +1566,73 @@ impl App {
         let selected = if audio {
             state.audio_collection.clone()
         } else {
-            state.selected_collection.clone()
+            state.media_collection().map(str::to_owned)
         };
         if let Some(collection) = selected.as_deref() {
             self.asset_drop(response, collection, Some(&asset.id));
         }
-        response.context_menu(|ui| {
+        // The same visual row can represent another file after filtering or
+        // reordering. Keep commands attached to the original asset.
+        let mut menu = egui::Popup::context_menu(response);
+        menu = menu.id(response.id.with(&asset.id));
+        if self.ui_state.desktop_layout && !audio && asset.kind != MediaKind::Audio {
+            menu.frame(super::toolbar::menu::menu_frame_for(true))
+                .width(298.)
+                .show(|ui| {
+                    self.desktop_media_menu(ui, asset, state);
+                });
+            return;
+        }
+        menu.show(|ui| {
             ui.strong(&asset.name);
+            if ui.button(self.tr("Inspector…", "Инспектор…")).clicked() {
+                self.open_media_inspector(state, asset, inspector::Tab::Info);
+                ui.close();
+            }
             if ui
                 .button(self.tr("Take media live", "Запустить медиа"))
                 .clicked()
             {
-                self.client.command(Command::SetMedia {
-                    media: Some(asset.clone()),
+                if !audio {
+                    state.selected_asset = Some(asset.id.clone());
+                }
+                self.take_bin_item(asset, collection.clone());
+                ui.close();
+            }
+            let live = self.client.snapshot().state;
+            let audio_asset = asset.kind == MediaKind::Audio;
+            let active = if audio_asset { live.audio } else { live.media };
+            if ui
+                .add_enabled(
+                    active.as_ref().is_some_and(|m| m.id == asset.id),
+                    egui::Button::new(self.tr("Stop media", "Остановить медиа")),
+                )
+                .clicked()
+            {
+                self.client.command(if audio_asset {
+                    Command::ClearAudio
+                } else {
+                    Command::Clear {
+                        layer: Some(Layer::Media),
+                    }
                 });
                 ui.close();
             }
             if ui
-                .button(self.tr("Stop media", "Остановить медиа"))
+                .add_enabled(
+                    self.selected()
+                        .and_then(|p| p.slides.get(self.selected_slide))
+                        .is_some(),
+                    egui::Button::new(
+                        self.tr("Attach to selected slide", "Привязать к выбранному слайду"),
+                    ),
+                )
                 .clicked()
             {
-                self.client.command(Command::Clear {
-                    layer: Some(Layer::Media),
-                });
+                self.checkpoint();
+                self.workspace.presentations[self.selected_presentation].slides
+                    [self.selected_slide]
+                    .media = Some(asset.clone());
                 ui.close();
             }
             if asset.kind != MediaKind::Image {
@@ -1171,8 +1649,19 @@ impl App {
             }
             if let Some(id) = selected.as_deref() {
                 ui.separator();
+                let playlist = self.workspace.media_collections.iter().find(|c| c.id == id);
+                let position =
+                    playlist.and_then(|c| c.asset_ids.iter().position(|i| i == &asset.id));
+                let len = playlist.map_or(0, |c| c.asset_ids.len());
                 for (delta, en, ru) in [(-1, "Move up", "Выше"), (1, "Move down", "Ниже")] {
-                    if ui.button(self.tr(en, ru)).clicked() {
+                    let enabled = audio
+                        || position
+                            .and_then(|i| i.checked_add_signed(delta))
+                            .is_some_and(|i| i < len);
+                    if ui
+                        .add_enabled(enabled, egui::Button::new(self.tr(en, ru)))
+                        .clicked()
+                    {
                         if let Some(index) = self
                             .workspace
                             .media_collections
@@ -1202,24 +1691,47 @@ impl App {
                         self.workspace.media_collections[index]
                             .asset_ids
                             .retain(|i| i != &asset.id);
+                        if !audio && state.selected_asset.as_deref() == Some(&asset.id) {
+                            state.selected_asset = None;
+                        }
                     }
                     ui.close();
                 }
             }
-            ui.separator();
-            ui.label(self.tr("Add to playlist", "Добавить в плейлист"));
             let collections: Vec<_> = self
                 .workspace
                 .media_collections
                 .iter()
                 .filter(|c| c.kind != MediaCollectionKind::Audio || asset.kind == MediaKind::Audio)
+                .filter(|c| audio || (!c.folder && !c.asset_ids.contains(&asset.id)))
                 .map(|c| (c.id.clone(), c.name.clone()))
                 .collect();
-            for (id, name) in collections {
-                if ui.button(name).clicked() {
-                    self.add_asset_reference(&id, &asset.id, None);
-                    ui.close();
+            if audio {
+                ui.separator();
+                ui.label(self.tr("Add to playlist", "Добавить в плейлист"));
+                for (id, name) in collections {
+                    if ui.button(name).clicked() {
+                        self.add_asset_reference(&id, &asset.id, None);
+                        ui.close();
+                    }
                 }
+            } else if !collections.is_empty() {
+                ui.separator();
+                ui.menu_button(
+                    self.tr("Add to playlist", "Добавить в плейлист"),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(280.)
+                            .show(ui, |ui| {
+                                for (id, name) in collections {
+                                    if ui.button(name).clicked() {
+                                        self.add_asset_reference(&id, &asset.id, None);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    },
+                );
             }
         });
     }
@@ -1267,7 +1779,8 @@ impl App {
         collection: &MediaCollection,
         state: &mut MediaUiState,
     ) {
-        response.context_menu(|ui| {
+        let menu = egui::Popup::context_menu(response).id(response.id.with(&collection.id));
+        menu.show(|ui| {
             if ui
                 .button(self.tr("Rename playlist…", "Переименовать…"))
                 .clicked()
@@ -1387,7 +1900,13 @@ impl App {
                         .iter()
                         .any(|c| &c.id == parent && c.kind == dialog.kind)
                 });
+                if dialog.kind == MediaCollectionKind::Media
+                    && let Some(id) = &parent
+                {
+                    state.expanded_collections.insert(id.clone());
+                }
                 self.workspace.media_collections.push(MediaCollection {
+                    folder: false,
                     id: id.clone(),
                     name: dialog.name.trim().into(),
                     parent_id: parent,
@@ -1433,12 +1952,15 @@ impl App {
             },
         );
         let center = rect.center();
+        let desktop = self.ui_state.desktop_layout;
         let compact = audio && rect.height() < 125.;
         let show_title = !audio || rect.height() >= 75.;
         let icon_size = if compact {
             (rect.height() - if show_title { 30. } else { 10. }).clamp(12., 58.)
         } else if audio {
             80.
+        } else if desktop {
+            100.
         } else {
             74.
         };
@@ -1455,12 +1977,30 @@ impl App {
             Vec2::splat(icon_size),
         );
         if rect.height() >= 24. {
-            ui.painter()
-                .rect_filled(icon_rect, 8., Color32::from_rgb(83, 83, 83));
+            ui.painter().rect_filled(
+                icon_rect,
+                9.,
+                if desktop && !audio {
+                    Color32::from_gray(57)
+                } else {
+                    Color32::from_gray(83)
+                },
+            );
+            ui.painter().rect_stroke(
+                icon_rect,
+                9.,
+                Stroke::new(1., Color32::from_gray(96)),
+                egui::StrokeKind::Inside,
+            );
+            let icon = if desktop && import {
+                Icon::Download
+            } else {
+                icon
+            };
             icon.paint(
                 ui,
                 icon_rect.center(),
-                icon_size * 0.525,
+                if desktop { 38. } else { icon_size * 0.525 },
                 Color32::from_gray(195),
             );
         }
@@ -1469,15 +2009,23 @@ impl App {
                 if compact {
                     icon_rect.center_bottom() + Vec2::new(0., 5.)
                 } else {
-                    center + Vec2::new(0., 39.)
+                    center + Vec2::new(0., if desktop && !audio { 47. } else { 39. })
                 },
                 Align2::CENTER_TOP,
-                title,
-                FontId::proportional(12.),
-                Color32::WHITE,
+                if desktop && import {
+                    if audio {
+                        self.tr("Import Audio", "Импортировать аудио")
+                    } else {
+                        self.tr("Import Media", "Импортировать медиафайл")
+                    }
+                } else {
+                    title
+                },
+                FontId::proportional(if desktop { 13.5 } else { 12. }),
+                if desktop { MUTED } else { Color32::WHITE },
             );
         }
-        if !compact {
+        if !compact && (!desktop || !import) {
             ui.painter().text(
                 center + Vec2::new(0., 59.),
                 Align2::CENTER_TOP,
@@ -1490,6 +2038,16 @@ impl App {
             self.import_bin_dialog(state, audio);
         }
     }
+    pub(crate) fn open_local_media_dialog(&mut self) {
+        let mut state = std::mem::take(&mut self.media_ui);
+        self.import_bin_dialog(&mut state, false);
+        self.media_ui = state;
+    }
+    pub(crate) fn import_media_paths(&mut self, paths: Vec<PathBuf>) {
+        let mut state = std::mem::take(&mut self.media_ui);
+        self.import_bin_paths(paths, &mut state, false);
+        self.media_ui = state;
+    }
     fn import_bin_dialog(&mut self, state: &mut MediaUiState, audio: bool) {
         let mut dialog = rfd::FileDialog::new();
         dialog = if audio {
@@ -1501,8 +2059,9 @@ impl App {
             dialog.add_filter(
                 "Media",
                 &[
-                    "mp4", "mov", "mkv", "webm", "mp3", "wav", "flac", "ogg", "m4a", "aac", "png",
-                    "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff",
+                    "mp4", "mov", "mkv", "webm", "avi", "m4v", "mp3", "wav", "flac", "ogg", "m4a",
+                    "aac", "aif", "aiff", "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif",
+                    "tiff",
                 ],
             )
         };
@@ -1513,6 +2072,37 @@ impl App {
     fn import_bin_paths(&mut self, paths: Vec<PathBuf>, state: &mut MediaUiState, audio: bool) {
         if let Some(error) = &self.storage_error {
             self.status = error.clone();
+            return;
+        }
+        let collection = if audio {
+            state.audio_collection.clone()
+        } else {
+            state.media_collection().map(str::to_owned)
+        };
+        if self.workspace.media.len().saturating_add(paths.len()) > 65536 {
+            self.notify(
+                self.tr("Media limit reached", "Достигнут лимит медиа")
+                    .into(),
+                true,
+            );
+            return;
+        }
+        let total = paths
+            .iter()
+            .filter_map(|path| path.metadata().ok())
+            .map(|m| m.len())
+            .fold(0u64, u64::saturating_add);
+        if self.workspace.settings.manage_assets
+            && (total >= 8 * 1024 * 1024 || paths.len() > 8 || self.imports.busy())
+        {
+            let view = import_queue::ImportView::capture(self, state);
+            if !self.imports.schedule(paths, collection, audio, total, view) {
+                self.notify(
+                    self.tr("Import queue full", "Очередь импорта заполнена")
+                        .into(),
+                    true,
+                );
+            }
             return;
         }
         let mut added = vec![];
@@ -1538,6 +2128,8 @@ impl App {
             }
             match self.manage_asset(&path) {
                 Ok(managed) => added.push(MediaAsset {
+                    markers: Vec::new(),
+                    presentation: Default::default(),
                     id: new_id(),
                     name: path
                         .file_name()
@@ -1545,20 +2137,35 @@ impl App {
                         .to_string_lossy()
                         .into(),
                     path: managed.to_string_lossy().into(),
+                    looping: kind == MediaKind::Video,
+                    muted: kind == MediaKind::Video,
                     kind,
-                    looping: !audio,
-                    muted: !audio,
                 }),
                 Err(error) => failures.push(error),
             }
         }
+        self.commit_bin_assets(state, audio, collection.as_deref(), true, added, failures);
+    }
+    fn commit_bin_assets(
+        &mut self,
+        state: &mut MediaUiState,
+        audio: bool,
+        collection: Option<&str>,
+        reveal: bool,
+        mut added: Vec<MediaAsset>,
+        failures: Vec<String>,
+    ) {
         if !added.is_empty() {
+            for asset in &mut added {
+                let preset = self.workspace.settings.media_import;
+                asset.looping = preset.loops(&asset.kind);
+                let seed = asset
+                    .id
+                    .bytes()
+                    .fold(0u32, |v, b| v.wrapping_mul(31).wrapping_add(u32::from(b)));
+                asset.presentation = preset.presentation(&asset.kind, seed);
+            }
             self.checkpoint();
-            let collection = if audio {
-                state.audio_collection.as_deref()
-            } else {
-                state.selected_collection.as_deref()
-            };
             if let Some(collection) = collection.and_then(|id| {
                 self.workspace
                     .media_collections
@@ -1575,9 +2182,20 @@ impl App {
                         .map(|a| a.id.clone()),
                 );
             }
+            if reveal {
+                state.selected_asset = added.first().map(|asset| asset.id.clone());
+            }
             self.workspace.media.extend(added);
-            if !audio && state.source != MediaSource::Collection {
-                state.source = MediaSource::All;
+            if reveal && !audio {
+                self.ui_state.media_visible = true;
+                self.media_search.clear();
+                self.ui_state.media_filter = MediaFilter::All;
+                if state.source != MediaSource::Collection {
+                    state.source = MediaSource::All;
+                    state.selected_collection = None;
+                }
+            } else if reveal {
+                state.audio_search.clear();
             }
         }
         self.status = if failures.is_empty() {
@@ -1637,91 +2255,130 @@ impl App {
         state.collection_regions.retain(|(_, _, audio)| !*audio);
         state.audio_region = Some(ui.max_rect());
         ui.spacing_mut().item_spacing = Vec2::new(0., 0.);
-        let source_top = ui.cursor().top();
-        let source_height = (ui.available_height() - 170.).clamp(48., 205.);
-        egui::Frame::new()
-            .fill(Color32::from_rgb(70, 70, 70))
-            .inner_margin(egui::Margin::symmetric(3, 1))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    header(ui, self.tr("AUDIO", "АУДИО"));
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        if Icon::Plus
-                            .button(ui, self.tr("New audio playlist", "Новый аудиоплейлист"))
-                            .clicked()
-                        {
-                            state.collection_dialog = Some(CollectionDialog {
-                                id: None,
-                                name: self.tr("Playlist", "Плейлист").into(),
-                                parent: None,
-                                kind: MediaCollectionKind::Audio,
-                            });
-                        }
-                    });
+        let height = ui.available_height().max(0.);
+        if !state.audio_split.is_finite() {
+            state.audio_split = 0.5;
+        }
+        let source_height = if state.audio_collapsed {
+            if self.ui_state.desktop_layout {
+                50.
+            } else {
+                22.
+            }
+        } else {
+            (height * state.audio_split.clamp(0.18, 0.74)).clamp(46., (height - 132.).max(46.))
+        };
+        let (source, _) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), source_height),
+            Sense::hover(),
+        );
+        ui.painter().rect_filled(source, 0., SOURCE);
+        let header = egui::Rect::from_min_size(source.min, Vec2::new(source.width(), 22.));
+        ui.painter().text(
+            header.left_center() + Vec2::new(7., 0.),
+            Align2::LEFT_CENTER,
+            self.tr("AUDIO", "АУДИО"),
+            FontId::new(10.5, egui::FontFamily::Name("studio-ui-bold".into())),
+            MUTED,
+        );
+        for (index, icon, label) in [
+            (
+                0,
+                if state.audio_collapsed {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronUp
+                },
+                self.tr(
+                    "Show or hide audio playlists",
+                    "Свернуть или развернуть аудиоплейлисты",
+                ),
+            ),
+            (
+                1,
+                Icon::Plus,
+                self.tr("New audio playlist", "Новый аудиоплейлист"),
+            ),
+        ] {
+            let rect = egui::Rect::from_center_size(
+                header.right_center() - Vec2::new(13. + index as f32 * 22., 0.),
+                Vec2::splat(21.),
+            );
+            let response = ui
+                .interact(rect, ui.id().with(("audio-bin", index)), Sense::click())
+                .on_hover_text(label);
+            icon.paint(
+                ui,
+                rect.center(),
+                15.,
+                if response.hovered() {
+                    Color32::WHITE
+                } else {
+                    MUTED
+                },
+            );
+            if index == 0 {
+                if response.clicked() {
+                    state.audio_collapsed = !state.audio_collapsed;
+                }
+            } else if self.ui_state.desktop_layout {
+                self.audio_new_menu(&response, &mut state);
+            } else if response.clicked() {
+                state.collection_dialog = Some(CollectionDialog {
+                    id: None,
+                    name: self.tr("Playlist", "Плейлист").into(),
+                    parent: None,
+                    kind: MediaCollectionKind::Audio,
                 });
-                let audio: Vec<_> = self
-                    .workspace
-                    .media_collections
-                    .iter()
-                    .filter(|c| c.kind == MediaCollectionKind::Audio)
-                    .map(|c| (c.id.clone(), c.name.clone()))
-                    .collect();
-                if state
-                    .audio_collection
-                    .as_ref()
-                    .is_some_and(|id| !audio.iter().any(|(c, _)| c == id))
-                {
-                    state.audio_collection = None;
-                }
-                if !state.audio_initialized {
-                    state.audio_collection = audio.first().map(|(id, _)| id.clone());
-                    state.audio_initialized = true;
-                }
-                let selection_response = egui::ComboBox::from_id_salt("audio_playlist_selector")
-                    .width(ui.available_width())
-                    .selected_text(
-                        state
-                            .audio_collection
-                            .as_ref()
-                            .and_then(|id| audio.iter().find(|(c, _)| c == id))
-                            .map(|(_, name)| name.as_str())
-                            .unwrap_or(self.tr("All Audio", "Все аудио")),
-                    )
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut state.audio_collection,
-                            None,
-                            self.tr("All Audio", "Все аудио"),
-                        );
-                        for (id, name) in &audio {
-                            ui.selectable_value(
-                                &mut state.audio_collection,
-                                Some(id.clone()),
-                                name,
-                            );
-                        }
-                    });
-                for collection in self
-                    .workspace
-                    .media_collections
-                    .iter()
-                    .filter(|c| {
-                        c.kind == MediaCollectionKind::Audio
-                            && state.audio_collection.as_deref() == Some(&c.id)
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>()
-                {
-                    let response = &selection_response.response;
-                    state
-                        .collection_regions
-                        .push((response.rect, collection.id.clone(), true));
-                    self.collection_context(response, &collection, &mut state);
-                    self.asset_drop(response, &collection.id, None);
-                }
-            });
-        let cue_height = (source_height - (ui.cursor().top() - source_top)).max(48.);
+            }
+        }
+        let audio: Vec<_> = self
+            .workspace
+            .media_collections
+            .iter()
+            .filter(|c| c.kind == MediaCollectionKind::Audio)
+            .cloned()
+            .collect();
+        if state
+            .audio_collection
+            .as_ref()
+            .is_some_and(|id| !audio.iter().any(|c| &c.id == id))
+        {
+            state.audio_collection = None;
+        }
+        let has_unassigned = self.workspace.media.iter().any(|a| {
+            a.kind == MediaKind::Audio && !audio.iter().any(|c| c.asset_ids.contains(&a.id))
+        });
+        if !state.audio_initialized {
+            state.audio_collection = audio
+                .first()
+                .filter(|_| !has_unassigned)
+                .map(|c| c.id.clone());
+            state.audio_initialized = true;
+        }
+        let labels = egui::Rect::from_min_max(header.left_bottom(), source.max);
+        if state.audio_collapsed || source.height() <= 23. {
+            state.audio_drag = None;
+        }
+        if state.audio_collapsed && self.ui_state.desktop_layout {
+            self.audio_compact(ui, labels, &audio, has_unassigned, &mut state);
+        }
+        if !state.audio_collapsed && source.height() > 23. {
+            self.audio_playlist_rows(ui, labels, &audio, has_unassigned, &mut state);
+            let handle =
+                egui::Rect::from_center_size(source.center_bottom(), Vec2::new(source.width(), 4.));
+            let response = ui
+                .interact(handle, ui.id().with("audio-split"), Sense::drag())
+                .on_hover_cursor(egui::CursorIcon::ResizeVertical);
+            if response.dragged() {
+                state.audio_split = ((source_height + ui.input(|i| i.pointer.delta().y))
+                    / height.max(1.))
+                .clamp(0.18, 0.74);
+            }
+            if response.double_clicked() {
+                state.audio_split = 0.5;
+            }
+        }
         let ids = local_ids(&self.workspace, state.audio_collection.as_deref(), true);
         let query = state.audio_search.to_lowercase();
         let assets: Vec<_> = ids
@@ -1730,55 +2387,62 @@ impl App {
             .filter(|a| a.kind == MediaKind::Audio && a.name.to_lowercase().contains(&query))
             .cloned()
             .collect();
-        egui::Frame::new()
-            .fill(Color32::from_rgb(70, 70, 70))
-            .show(ui, |ui| {
-                ui.set_height(cue_height);
-                ui.set_width(ui.available_width());
-                if !assets.is_empty() {
-                    self.media_assets(ui, &mut state, &assets, true);
-                } else {
-                    ui.allocate_space(Vec2::new(ui.available_width(), cue_height));
-                }
+        let (header, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 27.), Sense::hover());
+        ui.painter().rect_filled(header, 0., Color32::from_gray(35));
+        ui.painter().text(
+            header.left_center() + Vec2::new(7., 0.),
+            Align2::LEFT_CENTER,
+            if self.ui_state.desktop_layout {
+                format!("{}: {}", self.tr("ENTRIES", "ЗАПИСЕЙ"), assets.len())
+            } else {
+                format!("{} {}", assets.len(), self.tr("ITEMS", "ЭЛЕМЕНТОВ"))
+            },
+            FontId::proportional(11.),
+            Color32::from_gray(220),
+        );
+        let rect = egui::Rect::from_center_size(
+            header.right_center() - Vec2::new(14., 0.),
+            Vec2::splat(23.),
+        );
+        let r = ui
+            .interact(rect, ui.id().with("audio-import"), Sense::click())
+            .on_hover_text(self.tr("Import Audio", "Импорт аудио"));
+        Icon::Plus.paint(
+            ui,
+            rect.center(),
+            15.,
+            if r.hovered() { Color32::WHITE } else { MUTED },
+        );
+        if r.clicked() {
+            self.import_bin_dialog(&mut state, true);
+        }
+        let body_height = (ui.available_height() - 26.).max(0.);
+        let (body, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), body_height), Sense::hover());
+        ui.painter().rect_filled(body, 0., Color32::from_gray(47));
+        let mut cues = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(body)
+                .layout(egui::Layout::top_down(Align::Min)),
+        );
+        cues.set_clip_rect(body.intersect(ui.clip_rect()));
+        if !assets.is_empty() {
+            self.media_assets(&mut cues, &mut state, &assets, true);
+        } else if !state.audio_search.trim().is_empty() {
+            cues.centered_and_justified(|ui| {
+                ui.weak(self.tr("No matching tracks", "Ничего не найдено"))
             });
-        egui::Frame::new()
-            .fill(TOOLBAR)
-            .inner_margin(egui::Margin::symmetric(5, 1))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} {}",
-                            assets.len(),
-                            self.tr("ITEMS", "ЭЛЕМЕНТОВ")
-                        ))
-                        .size(10.),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        if Icon::Plus
-                            .button(ui, self.tr("Import Audio", "Импорт аудио"))
-                            .clicked()
-                        {
-                            self.import_bin_dialog(&mut state, true);
-                        }
-                    });
-                });
-            });
-        let foot = 26.;
-        let body_height = (ui.available_height() - foot).max(0.);
-        ui.allocate_ui(Vec2::new(ui.available_width(), body_height), |ui| {
-            ui.painter()
-                .rect_filled(ui.max_rect(), 0., Color32::from_rgb(47, 47, 47));
+        } else {
             self.bin_empty(
-                ui,
+                &mut cues,
                 Icon::Download,
                 self.tr("Import Audio", "Импорт аудио"),
                 "",
                 ImportAction::Audio,
                 &mut state,
             );
-        });
+        }
         ui.horizontal(|ui| {
             if Icon::Shuffle
                 .button(
@@ -1836,17 +2500,132 @@ impl App {
                 }
             }
             let hint = self.tr("Filter", "Фильтр");
-            search_field(
-                ui,
-                &mut state.audio_search,
-                (ui.available_width() - 100.).max(70.),
-                hint,
-            );
-            ui.add_sized(
-                [65., 18.],
-                egui::Slider::new(&mut state.audio_zoom, 0.7..=1.6).show_value(false),
-            )
-            .on_hover_text(self.tr("Audio row size", "Размер строк аудио"));
+            if self.ui_state.desktop_layout {
+                let control_width = (ui.available_width() - 85.).clamp(112., 160.);
+                let (field, _) = ui.allocate_exact_size(
+                    egui::vec2((ui.available_width() - control_width - 5.).max(65.), 21.),
+                    Sense::hover(),
+                );
+                super::control_bin::filter(
+                    ui,
+                    field,
+                    &mut state.audio_search,
+                    self.workspace.language == "ru",
+                );
+                let (bar, _) =
+                    ui.allocate_exact_size(egui::vec2(control_width, 22.), Sense::hover());
+                let mut seconds = self.workspace.settings.main_audio.fade_ms as f32 / 1000.;
+                let active = seconds > 0.;
+                let tip = self.tr(
+                    "Audio fade in/out duration",
+                    "Длительность нарастания и затухания звука",
+                );
+                let r = egui::Rect::from_center_size(
+                    bar.left_center() + Vec2::new(14., 0.),
+                    Vec2::splat(21.),
+                );
+                let toggle = ui
+                    .interact(r, ui.id().with("audio-fade"), Sense::click())
+                    .on_hover_text(tip);
+                let ink = if active { BLUE } else { Color32::LIGHT_GRAY };
+                for y in 0..3 {
+                    for x in 0..3 {
+                        let at = r.min + Vec2::new(2. + x as f32 * 5., 4. + y as f32 * 5.);
+                        if (x + y) % 2 == 0 || x == 0 {
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(at, Vec2::splat(5.)),
+                                0.,
+                                ink,
+                            );
+                        }
+                    }
+                }
+                if toggle.clicked() {
+                    seconds = if active { 0. } else { 1. };
+                }
+                let hit = egui::Rect::from_min_max(
+                    bar.min + Vec2::new(30., 0.),
+                    bar.max - Vec2::new(38., 0.),
+                );
+                let slider = ui
+                    .interact(hit, ui.id().with("fade-length"), Sense::click_and_drag())
+                    .on_hover_text(tip);
+                let track = hit.shrink2(Vec2::new(4., 0.));
+                let range = 0.0..=10.0_f32.max(seconds);
+                if let Some(p) = slider.interact_pointer_pos() {
+                    seconds = (egui::remap_clamp(p.x, track.x_range(), range.clone()) * 10.)
+                        .round()
+                        / 10.;
+                }
+                if slider.double_clicked() {
+                    seconds = 0.;
+                }
+                let thumb = egui::remap_clamp(seconds, range, track.x_range());
+                ui.painter().hline(
+                    track.x_range(),
+                    track.center().y,
+                    Stroke::new(2.5, Color32::from_gray(156)),
+                );
+                ui.painter().hline(
+                    track.left()..=thumb,
+                    track.center().y,
+                    Stroke::new(2.5, BLUE),
+                );
+                ui.painter().circle(
+                    egui::pos2(thumb, track.center().y),
+                    5.5,
+                    Color32::from_gray(148),
+                    Stroke::new(1., Color32::from_gray(211)),
+                );
+                let value = egui::Rect::from_min_size(
+                    bar.right_top() - Vec2::new(36., 0.),
+                    Vec2::new(36., 22.),
+                );
+                let ru = self.workspace.language == "ru";
+                let number = ui.place(
+                    value,
+                    egui::DragValue::new(&mut seconds)
+                        .fixed_decimals(1)
+                        .range(0.0..=60.0)
+                        .speed(0.1)
+                        .custom_formatter(move |s, _| {
+                            let v = format!("{s:.1}");
+                            if ru { v.replace('.', ",") } else { v }
+                        })
+                        .custom_parser(|s| s.replace(',', ".").parse().ok()),
+                );
+                let ms = (seconds * 1000.).round() as u32;
+                if ms != self.workspace.settings.main_audio.fade_ms {
+                    if !(slider.dragged() || number.dragged())
+                        || slider.drag_started()
+                        || number.drag_started()
+                    {
+                        self.checkpoint();
+                    }
+                    self.workspace.settings.main_audio.fade_ms = ms;
+                    self.dirty = true;
+                }
+                if slider.drag_stopped()
+                    || number.drag_stopped()
+                    || slider.clicked()
+                    || toggle.clicked()
+                    || number.lost_focus()
+                {
+                    self.client.workspace(&self.workspace);
+                }
+            } else {
+                search_field(
+                    ui,
+                    &mut state.audio_search,
+                    (ui.available_width() - 100.).max(70.),
+                    hint,
+                );
+                ui.add_sized(
+                    [65., 18.],
+                    egui::Slider::new(&mut state.audio_zoom, 0.7..=1.6).show_value(false),
+                )
+                .on_hover_text(self.tr("Audio row size", "Размер строк аудио"));
+            }
         });
         if !self.ui_state.media_visible {
             self.collection_dialog(ui.ctx(), &mut state);
@@ -1854,7 +2633,7 @@ impl App {
         self.media_ui = state;
     }
 }
-fn media_kind(path: &Path) -> Option<MediaKind> {
+pub(crate) fn media_kind(path: &Path) -> Option<MediaKind> {
     Some(
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" => MediaKind::Image,
@@ -1880,6 +2659,7 @@ mod tests {
     }
     fn collection(id: &str, kind: MediaCollectionKind) -> MediaCollection {
         MediaCollection {
+            folder: false,
             id: id.into(),
             name: id.into(),
             parent_id: None,
@@ -1887,6 +2667,371 @@ mod tests {
             kind,
         }
     }
+    fn visual(name: &str) -> MediaAsset {
+        MediaAsset {
+            markers: Vec::new(),
+            presentation: Default::default(),
+            id: name.into(),
+            path: name.into(),
+            name: name.into(),
+            kind: media_kind(Path::new(name)).unwrap(),
+            muted: false,
+            looping: false,
+        }
+    }
+    #[test]
+    fn media_background_navigation_respects_visible_order_and_filters() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::open(&ctx, dir.path().into(), 0, true, None, false, false);
+        app.workspace.media = ["Лес.png", "море.jpg", "ЛЕС.avi", "лес 2.png", "лес.aiff"]
+            .map(visual)
+            .into();
+        let mut playlist = collection("nature", MediaCollectionKind::Media);
+        playlist.asset_ids = app
+            .workspace
+            .media
+            .iter()
+            .rev()
+            .map(|a| a.id.clone())
+            .collect();
+        app.workspace.media_collections = vec![playlist];
+        app.media_ui.source = MediaSource::Collection;
+        app.media_ui.selected_collection = Some("nature".into());
+        app.media_ui.selected_asset = None;
+        app.media_search = "  ЛЕс  ".into();
+        app.ui_state.media_filter = MediaFilter::Images;
+        assert_eq!(app.background_step(1).unwrap().id, "лес 2.png");
+        app.media_ui.selected_asset = Some("лес 2.png".into());
+        assert_eq!(app.background_step(1).unwrap().id, "Лес.png");
+        assert!(app.background_step(-1).is_none());
+        app.ui_state.media_filter = MediaFilter::Videos;
+        assert_eq!(app.background_step(1).unwrap().id, "ЛЕС.avi");
+        app.ui_state.media_filter = MediaFilter::Audio;
+        assert!(app.background_step(1).is_none());
+        app.media_ui.source = MediaSource::All;
+        app.ui_state.media_filter = MediaFilter::All;
+        app.media_ui.selected_asset = None;
+        assert_eq!(app.background_step(1).unwrap().id, "Лес.png");
+        app.media_search = "absent".into();
+        assert!(app.background_step(1).is_none());
+    }
+    fn media_pointer(
+        pos: egui::Pos2,
+        button: Option<egui::PointerButton>,
+        modifiers: egui::Modifiers,
+    ) -> egui::RawInput {
+        use egui::Event;
+        let mut events = vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(pos)];
+        if let Some(button) = button {
+            for pressed in [true, false] {
+                events.push(Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers,
+                });
+            }
+        }
+        egui::RawInput {
+            events,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn media_footer_and_clear_filters_fit_small_and_large_views() {
+        use egui::{Modifiers, PointerButton};
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::open(&ctx, dir.path().into(), 0, true, None, false, false);
+        app.workspace.media = vec![visual("image.png")];
+        let mut state = MediaUiState {
+            source: MediaSource::All,
+            ..Default::default()
+        };
+        for width in [430., 540., 840.] {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 180.));
+            app.ui_state.desktop_layout = true;
+            app.ui_state.media_filter = MediaFilter::Videos;
+            app.media_search = "unmatched".into();
+            let pos = rect.center();
+            for click in [false, true] {
+                let mut input = media_pointer(
+                    pos,
+                    click.then_some(PointerButton::Primary),
+                    Modifiers::NONE,
+                );
+                input.screen_rect = Some(rect);
+                ctx.run_ui(input, |ui| {
+                    app.media_content(ui, &mut state);
+                    assert!(
+                        ui.min_rect().right() <= width + 1.,
+                        "footer overflow at {width}: {:?}",
+                        ui.min_rect()
+                    );
+                })
+                .textures_delta
+                .clear();
+            }
+            assert!(app.media_search.is_empty());
+            assert!(app.ui_state.media_filter == MediaFilter::All);
+        }
+    }
+    #[test]
+    fn media_list_zoom_changes_interactive_row_height() {
+        use egui::{Modifiers, PointerButton};
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::open(&ctx, dir.path().into(), 0, true, None, false, false);
+        let mut state = MediaUiState {
+            source: MediaSource::All,
+            media_list: true,
+            ..Default::default()
+        };
+        let assets = [visual("first.png"), visual("second.png")];
+        for (zoom, expected) in [(100., "second.png"), (300., "first.png")] {
+            state.zoom = zoom;
+            let pos = egui::pos2(60., 23.);
+            for click in [false, true] {
+                let input = media_pointer(
+                    pos,
+                    click.then_some(PointerButton::Primary),
+                    Modifiers::CTRL,
+                );
+                ctx.run_ui(input, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    app.media_assets(ui, &mut state, &assets, false);
+                })
+                .textures_delta
+                .clear();
+            }
+            assert_eq!(state.selected_asset.as_deref(), Some(expected));
+        }
+    }
+    #[test]
+    fn media_row_and_thumbnail_select_without_retriggering_on_double_click() {
+        use egui::{Modifiers, PointerButton};
+        use presenter_media::transport::Channel;
+        for list in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let mut app = App::open(&ctx, dir.path().into(), 0, true, None, false, false);
+            let mut state = MediaUiState {
+                source: MediaSource::All,
+                media_list: list,
+                ..Default::default()
+            };
+            let asset = visual("background.png");
+            let pos = egui::pos2(40., if list { 12. } else { 45. });
+            let mut frame = |time, button: Option<PointerButton>, modifiers| {
+                let mut input = media_pointer(pos, button, modifiers);
+                input.time = Some(time);
+                if button == Some(PointerButton::Secondary) {
+                    state.selected_asset = None;
+                }
+                app.ui_state.transport = Channel::Announcements;
+                ctx.run_ui(input, |ui| {
+                    app.media_assets(ui, &mut state, std::slice::from_ref(&asset), false);
+                })
+                .textures_delta
+                .clear();
+                (app.ui_state.transport, state.selected_asset.clone())
+            };
+            frame(0., None, Modifiers::NONE);
+            let selected = Some(asset.id.clone());
+            assert_eq!(
+                frame(1., Some(PointerButton::Primary), Modifiers::CTRL),
+                (Channel::Announcements, selected.clone())
+            );
+            assert_eq!(
+                frame(2., Some(PointerButton::Primary), Modifiers::NONE),
+                (Channel::Background, selected.clone())
+            );
+            assert_eq!(
+                frame(2.1, Some(PointerButton::Primary), Modifiers::NONE),
+                (Channel::Announcements, selected.clone())
+            );
+            assert_eq!(
+                frame(3., Some(PointerButton::Secondary), Modifiers::NONE),
+                (Channel::Announcements, selected)
+            );
+        }
+    }
+    #[test]
+    fn quick_audio_click_routes_duplicate_even_if_release_and_motion_share_a_frame() {
+        use egui::{Event, Modifiers, PointerButton, Pos2};
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::open(&ctx, dir.path().join("app"), 0, true, None, false, false);
+        app.workspace.media_collections = vec![collection("audio", MediaCollectionKind::Audio)];
+        app.media_ui.audio_collection = Some("audio".into());
+        let inside = Pos2::new(78., 11.);
+        let outside = Pos2::new(384., 11.);
+        let click = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let draw = |app: &mut App, events| {
+            let rect = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(370., 184.));
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect.expand(64.)),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.audio_shortcuts(ui.ctx());
+                    let mut state = std::mem::take(&mut app.media_ui);
+                    let items = app.workspace.media_collections.clone();
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    app.audio_playlist_rows(ui, rect, &items, false, &mut state);
+                    app.media_ui = state;
+                },
+            );
+            output.textures_delta.clear();
+        };
+        draw(&mut app, vec![]);
+        draw(
+            &mut app,
+            vec![
+                click(inside, true),
+                click(inside, false),
+                Event::PointerMoved(outside),
+            ],
+        );
+        assert!(app.media_ui.audio_focus);
+        draw(
+            &mut app,
+            vec![Event::Key {
+                key: egui::Key::D,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            }],
+        );
+        assert_eq!(app.workspace.media_collections.len(), 2);
+        assert_ne!(app.media_ui.audio_collection.as_deref(), Some("audio"));
+        draw(
+            &mut app,
+            vec![
+                click(outside, true),
+                click(outside, false),
+                Event::PointerMoved(inside),
+            ],
+        );
+        assert!(!app.media_ui.audio_focus);
+    }
+    #[test]
+    fn coalesced_playlist_drag_uses_button_down_row_not_middle_row() {
+        use egui::{Event, Modifiers, PointerButton, Pos2};
+        let point = |n: f32| Pos2::new(78., 11. + 22. * n);
+        let pointer = |n, pressed| Event::PointerButton {
+            pos: point(n),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for same_frame in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let mut app = App::open(&ctx, dir.path().join("app"), 0, true, None, false, false);
+            let audio = |id| collection(id, MediaCollectionKind::Audio);
+            let mut folder = audio("folder");
+            folder.folder = true;
+            app.workspace.media_collections = vec![audio("source"), audio("neighbour"), folder];
+            app.workspace.validate().unwrap();
+            let mut state = MediaUiState {
+                audio_collection: Some("neighbour".into()),
+                ..Default::default()
+            };
+            let draw = |app: &mut App, state: &mut MediaUiState, events: Vec<Event>| {
+                let rect = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(370., 184.));
+                let items = app.workspace.media_collections.clone();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(rect),
+                        events,
+                        focused: true,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        app.audio_playlist_rows(ui, rect, &items, false, state)
+                    },
+                );
+                output.textures_delta.clear();
+            };
+            draw(&mut app, &mut state, vec![]);
+            let unchanged = app.workspace.media_collections.clone();
+            draw(
+                &mut app,
+                &mut state,
+                vec![
+                    Event::PointerMoved(point(0.)),
+                    pointer(0., true),
+                    Event::PointerMoved(point(1.)),
+                ],
+            );
+            draw(
+                &mut app,
+                &mut state,
+                vec![Event::WindowFocused(false), pointer(2., false)],
+            );
+            assert_eq!(
+                app.workspace.media_collections, unchanged,
+                "cancel on focus loss"
+            );
+            draw(
+                &mut app,
+                &mut state,
+                vec![
+                    Event::WindowFocused(true),
+                    Event::PointerMoved(point(0.)),
+                    pointer(0., true),
+                    Event::PointerGone,
+                ],
+            );
+            draw(
+                &mut app,
+                &mut state,
+                vec![Event::PointerMoved(point(2.)), pointer(2., false)],
+            );
+            assert_eq!(
+                app.workspace.media_collections, unchanged,
+                "pointer re-entry must not move stale selection"
+            );
+            let mut batch = vec![
+                Event::PointerMoved(point(0.)),
+                pointer(0., true),
+                Event::PointerMoved(point(1.)),
+            ];
+            if !same_frame {
+                draw(&mut app, &mut state, std::mem::take(&mut batch));
+            }
+            batch.extend([Event::PointerMoved(point(2.)), pointer(2., false)]);
+            draw(&mut app, &mut state, batch);
+            let by_id = |s: &str| {
+                app.workspace
+                    .media_collections
+                    .iter()
+                    .find(|x| x.id == s)
+                    .unwrap()
+                    .parent_id
+                    .as_deref()
+            };
+            assert_eq!(by_id("neighbour"), None, "intermediate row moved");
+            assert_eq!(
+                by_id("source"),
+                Some("folder"),
+                "drop lost, single frame {same_frame}"
+            );
+            assert_eq!(state.audio_collection.as_deref(), Some("source"));
+        }
+    }
+
     #[test]
     fn importing_and_reordering_real_local_media_preserves_valid_collection_references() {
         let dir = tempfile::tempdir().unwrap();
@@ -2037,7 +3182,7 @@ mod tests {
         state.record_navigation();
         assert_eq!(state.navigation_back.len(), 2);
         state.history_step(false);
-        assert!(state.source == MediaSource::ProContent);
+        assert!(state.source == MediaSource::Catalog);
         assert_eq!(state.catalog_category, "Free");
         state.history_step(false);
         assert_eq!(state.catalog_category, "New");
@@ -2049,7 +3194,7 @@ mod tests {
         state.record_navigation();
         assert!(state.navigation_forward.is_empty());
         for i in 0..100 {
-            state.source = MediaSource::ProContent;
+            state.source = MediaSource::Catalog;
             state.catalog_category = format!("Category {i}");
             state.record_navigation();
         }
@@ -2133,6 +3278,8 @@ mod tests {
             if populated {
                 for index in 0..30 {
                     app.workspace.media.push(MediaAsset {
+                        markers: Vec::new(),
+                        presentation: Default::default(),
                         id: format!("audio-{index}"),
                         name: format!("Audio {index}"),
                         path: format!("audio-{index}.wav"),

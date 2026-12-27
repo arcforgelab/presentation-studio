@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="@@ICON@@">
+<title>Ekkya Studio · Панель показа и таймеры</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;--ink:#f1f0f8;--secondary:#a8a7bc;--line:#302f3c;--primary:#b6a5ff;--accent:#8970ff;--paper:#191821}
+body{margin:0;background:#100f16;color:var(--ink)}
+button{appearance:none;cursor:pointer;font:inherit;color:inherit;border:0;background:none;border-radius:8px;padding:0}
+button:focus-visible,summary:focus-visible{outline:3px solid #bcacff;outline-offset:3px}
+button:hover{color:#fff;background:#ffffff0e}
+button:disabled{opacity:.34;cursor:default}
+.wrap{max-width:1430px;margin:auto;padding:0 clamp(16px,4.4vw,72px)}
+header{border-bottom:1px solid var(--line);background:#14131c}
+header .wrap,header .name,.bar,.stepnav,footer,.stepper{display:flex;align-items:center}
+header .wrap,.bar,footer,.stepper{justify-content:space-between}
+header .wrap{min-height:72px;gap:18px}
+.name{font-size:18px;letter-spacing:-.5px;font-weight:650;gap:11px}
+.name img{width:37px;height:37px}
+.ver{padding:3px 9px;border:1px solid #453c68;background:#241f3b;color:#c4b9ff;font:13px ui-monospace,monospace;letter-spacing:0;border-radius:7px}
+#count{color:var(--secondary);font-size:13px}
+main{padding:29px 0 38px}
+nav{display:flex;gap:9px;flex-wrap:wrap;padding-bottom:23px;align-items:center}
+nav button{padding:9px 13px 10px;line-height:1.2;font-size:14px;font-weight:550;background:#191820;border:1px solid #32313f;color:#bebccd}
+nav button[aria-pressed=true]{border-color:#7562dc;color:#efeaff;background:#302654;box-shadow:inset 0 0 0 1px #5845ad}
+nav span{width:1px;background:var(--line);height:22px}
+.bar{align-items:baseline;gap:8px;margin-bottom:20px}
+h1{font-size:clamp(29px,3.6vw,42px);letter-spacing:-1.5px;line-height:1.2;margin:0;font-weight:660}
+#keys{font:14px ui-monospace,monospace;white-space:nowrap;color:#c9bedf;border:1px solid #413c50;border-bottom-width:3px;border-radius:7px;padding:5px 11px;background:#1c1a25}
+.columns{display:grid;grid-template-columns:minmax(268px, .78fr) minmax(420px,1.7fr);gap:26px;align-items:start}
+.steps{display:grid;gap:4px;align-content:start}
+.steps button{padding:9px 13px;font-size:14px;display:grid;grid-template-columns:33px minmax(0,1fr) auto;align-items:center;gap:7px;color:#bab8ce;text-align:left;border:1px solid transparent;transition:background .1s}
+.steps button[aria-pressed=true]{color:var(--ink);background:#242131;border-color:#483965;font-weight:600}
+.steps button:hover{background:#23212f}
+.steps b,.note span,.index{font:13px ui-monospace,"SFMono-Regular",monospace;font-variant-numeric:tabular-nums;letter-spacing:.03em;color:#868298}
+.steps [aria-pressed=true] b,.steps i,.note span{color:var(--primary)}
+.steps i{font:18px/1 system-ui}
+.card{border:1px solid var(--line);border-radius:17px;background:var(--paper);overflow:hidden}
+.visual{position:relative;display:grid;place-items:center;min-height:300px;background:radial-gradient(ellipse farthest-side at 50% 30%,#36304580,transparent),#16151e;padding:19px}
+#picture{display:grid;place-items:center;width:100%;min-width:0;cursor:zoom-in}
+#picture:hover{background:none}
+#picture.focused{box-shadow:0 8px 24px #05030c47;border-radius:4px;overflow:hidden;position:relative}
+#picture.focused img{position:absolute;max-width:none;max-height:none;height:auto}
+#picture.focused{width:min(100%,var(--focusW))}
+#picture img{max-height:min(560px,62vh);width:auto;max-width:100%;border-radius:3px;box-shadow:0 10px 30px #0005;object-fit:contain}
+.visual.wide{min-height:0;padding:14px}
+.visual.wide #picture img{max-height:66vh}
+.expand{position:absolute;right:12px;top:12px;background:#101018ce;border:1px solid #ffffff26;padding:7px;display:flex;border-radius:9px;color:white}
+.expand:hover{background:#272437}
+.note{border-top:1px solid var(--line);padding:19px 23px 18px}
+.note h2{font-size:20px;margin:3px 0 6px;line-height:1.3;font-weight:640;letter-spacing:-.45px}
+.note p{font-size:15px;margin:0;color:#c9c7d7;min-height:46px;max-width:76ch}
+.stepper{gap:14px;min-height:60px;padding:10px 21px 15px}
+.stepnav{gap:10px}
+.stepnav button{padding:8px 15px;font-size:14px;border:1px solid #3f3b4c}
+.stepnav #next{color:#fff;background:#6e54e4;border-color:#8873ed}
+.stepnav #next:hover{background:#7e65ef}
+.progress{flex:1;max-width:39%;height:4px;border-radius:12px;overflow:hidden;background:#383541}
+.progress div{height:100%;background:var(--accent)}
+footer{gap:16px;border-top:1px solid var(--line);padding:19px 0 20px;margin-top:31px;color:var(--secondary);font-size:13px}
+footer p{margin:0}
+dialog{max-width:100vw;max-height:100vh;width:100vw;height:100vh;background:#0d0c12;color:var(--ink);padding:0;border:none}
+dialog::backdrop{background:#0d0c12}
+.dialogtop{display:flex;gap:8px;align-items:center;background:#181621;padding:10px 13px;min-height:58px;border-bottom:1px solid var(--line)}
+.dialogtop b{flex:1;font-size:15px}
+.dialogtop button{padding:7px 12px;background:#292638;border:1px solid #3e3954;font-size:14px}
+#enlarged{display:flex;width:100%;height:calc(100% - 66px);overflow:auto;padding:8px}
+#enlarged img{margin:auto;cursor:zoom-in;max-height:100%;max-width:100%;object-fit:contain}
+#enlarged.native img{max-height:none;max-width:none;cursor:zoom-out}
+@media(min-width:1024px){.card{position:sticky;top:10px}.visual.wide{min-height:355px}}
+@media(max-width:950px){
+  .columns{grid-template-columns:240px minmax(0,1fr);gap:15px}
+  .steps button{font-size:13px;padding:8px}
+  .note{padding:14px 16px}
+  .stepper{padding:10px 16px}
+  .stepnav button{padding:7px 11px}
+  nav{gap:7px}
+}
+@media(max-width:745px){
+  .wrap{padding:0 15px}
+  main{padding-top:19px}
+  header .wrap{min-height:64px}
+  .name{font-size:16px;gap:7px}
+  .name img{width:32px;height:32px}
+  #count{display:none}
+  h1{font-size:29px}
+  .bar{margin-bottom:14px}
+  .columns{display:flex;flex-direction:column;align-items:stretch;gap:11px}
+  .steps{display:flex;overflow:auto;padding:4px 3px 9px;gap:6px}
+  .steps button{flex:none;display:flex;padding:6px 9px;white-space:nowrap;background:#191821}
+  .steps i,.progress,nav span{display:none}
+  nav{gap:5px;padding-bottom:15px}
+  .expand{display:none}
+  nav button{padding:8px 9px;font-size:13px}
+  .visual{padding:12px}
+  #picture img{max-height:55vh}
+  .visual.wide{padding:4px}
+  .note p{font-size:14px;min-height:0}
+  footer{flex-direction:column;align-items:flex-start;gap:5px}
+  #keys{font-size:12px}
+  .dialogtop{flex-wrap:wrap;padding:8px}
+  .dialogtop b{width:100%;font-size:13px}
+  .dialogtop button{font-size:12px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="name"><img src="@@ICON@@" alt="">Ekkya Studio <span class="ver">@@VERSION@@</span></div><div id="count"></div></div></header>
+<div class="wrap">
+<main>
+<nav id="groups" aria-label="Разделы приложения"></nav>
+<div class="bar"><h1 id="heading"></h1><kbd id="keys"></kbd></div>
+<div class="columns">
+<section class="steps" aria-label="Выберите состояние" id="steps"></section>
+<section class="card" aria-label="Снимок приложения">
+<div class="visual" id="visual">
+<button id="picture" aria-label="Открыть снимок"><img id="preview" alt=""></button>
+<button class="expand" id="expand" aria-label="Во весь экран"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
+</div>
+<div class="note" aria-live="polite"><span id="number"></span><h2 id="label"></h2><p id="info"></p></div>
+<div class="stepper"><div class="progress"><div id="progress"></div></div><div class="index" id="index"></div><div class="stepnav"><button id="prev">← Назад</button><button id="next">Далее →</button></div></div>
+</section>
+</div>
+<footer><p>Снимки тестового показа. Просмотр не управляет приложением.</p><p>← → Сменить снимок · Esc Закрыть</p></footer>
+</main>
+</div>
+<dialog id="full" aria-labelledby="dialogtitle"><div class="dialogtop"><b id="dialogtitle"></b><button id="zoom">Размер 1:1</button><button id="close">Закрыть ×</button></div><div id="enlarged"><img id="detail" alt=""></div></dialog>
+<script type="application/json" id="data">@@GALLERY@@</script>
+<script>
+"use strict";
+const groups = JSON.parse(document.getElementById('data').textContent)
+const $ = id => document.getElementById(id)
+const total = groups.reduce((sum,g)=>sum+g.items.length,0)
+const two=n=>String(n).padStart(2,"0")
+let gi=-1, pos=-1, focus=null
+$('count').textContent="Путеводитель  ·  "+total+" снимков"
+const name=(g,i)=>g.title+" · "+g.items[i].label
+function addButton(root,text,fn){
+ const b=document.createElement("button")
+ b.type="button"
+ b.textContent=text
+ b.addEventListener("click",fn)
+ root.appendChild(b)
+ return b
+}
+const buttons=groups.map((g,j)=>{
+ if(j===6)$("groups").appendChild(document.createElement('span'))
+ return addButton($("groups"),g.title,()=>show(j,0,true))
+})
+function link(){
+ const [id,n]=location.hash.slice(1).split("/")
+ const index=groups.findIndex(g=>g.id===id)
+ const cur=index>=0?index:0
+ show(cur,Math.min(Math.max(1,parseInt(n,10)||1),groups[cur].items.length)-1,false)
+}
+function show(j,i,update){
+ const group=groups[j],item=group.items[i]
+ if(gi!==j){
+   $('steps').replaceChildren()
+   group.items.forEach((step,k)=>{
+     const b=addButton($("steps"),step.label,()=>show(j,k,true))
+     let n=document.createElement("b")
+     n.textContent=two(k+1)
+     b.prepend(n)
+     let arrow=document.createElement("i")
+     arrow.setAttribute("aria-hidden","true")
+     arrow.textContent="›"
+     b.appendChild(arrow)
+   })
+ }
+ gi=j
+ pos=i
+ buttons.forEach((b,k)=>b.setAttribute("aria-pressed",String(j===k)))
+ Array.from($("steps").children).forEach((b,k)=>{
+   b.setAttribute("aria-pressed",String(i===k))
+   if(k===i && matchMedia("(max-width:745px)").matches){
+     $("steps").scrollLeft=b.offsetLeft - $("steps").offsetLeft-8
+   }
+ })
+ $("picture").classList.toggle("focused",!!item.focus)
+ $("picture").removeAttribute("style")
+ $("preview").removeAttribute("style")
+ if(item.focus){
+   const [x,y,w,h]=item.focus
+   $("picture").style.setProperty("--focusW",w+"px")
+   $("picture").style.aspectRatio=w+"/"+h
+   Object.assign($("preview").style,{width:1906/w*100+"%",left:-x/w*100+"%",top:-y/h*100+"%"})
+ }
+ $("preview").onload=()=>{$("visual").classList.toggle("wide",$("preview").naturalWidth>620 && !item.focus)}
+ $("preview").src=item.view
+ $("preview").alt=name(group,i)
+ $("heading").textContent=group.title
+ $("keys").textContent=group.keys
+ $("label").textContent=item.label
+ $("info").textContent=item.info
+ $("index").textContent=two(i+1)+" / "+two(group.items.length)
+ $("number").textContent="СНИМОК  "+two(i+1)
+ $("progress").style.width=((i+1)*100/group.items.length)+"%"
+ $("prev").disabled=j===0 && i===0
+ $("next").disabled=j===groups.length-1 && i===group.items.length-1
+ if($("full").open)detail()
+ const hash="#"+group.id+"/"+(i+1)
+ if(update && location.hash!==hash)location.hash=hash
+}
+function advance(delta){
+ if(pos+delta<0 && gi>0) show(gi-1,groups[gi-1].items.length-1,true)
+ else if(pos+delta>=groups[gi].items.length && gi+1<groups.length)show(gi+1,0,true)
+ else if(groups[gi].items[pos+delta])show(gi,pos+delta,true)
+}
+function detail(){
+ $("dialogtitle").textContent=name(groups[gi],pos)
+ $("detail").src=groups[gi].items[pos].view
+ $("detail").alt=name(groups[gi],pos)
+ $("enlarged").scrollTo(0,0)
+}
+function open(){
+ focus=document.activeElement
+ $("enlarged").classList.remove("native")
+ $("zoom").textContent="Размер 1:1"
+ detail()
+ $("full").showModal()
+}
+function zoom(){
+ const native=$("enlarged").classList.toggle("native")
+ $("zoom").textContent=native?"Вписать":"Размер 1:1"
+}
+$("picture").addEventListener("click",open)
+$("expand").addEventListener("click",open)
+$("close").addEventListener("click",()=>$("full").close())
+$("full").addEventListener("close",()=>{if(focus)focus.focus({preventScroll:true})})
+$("zoom").addEventListener("click",zoom)
+$("detail").addEventListener("click",zoom)
+$("prev").addEventListener("click",()=>advance(-1))
+$("next").addEventListener("click",()=>advance(1))
+addEventListener("hashchange",link)
+addEventListener("keydown",e=>{
+ if(['ArrowRight','ArrowLeft'].includes(e.key) && !e.altKey && !e.metaKey && !e.ctrlKey){
+   e.preventDefault()
+   advance(e.key==='ArrowRight'?1:-1)
+ }
+})
+link()
+</script>
+</body>
+</html>

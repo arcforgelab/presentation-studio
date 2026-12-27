@@ -15,7 +15,7 @@ pub(crate) struct Features {
     theme_all_slides: bool,
     theme_media: bool,
     theme_query: String,
-    theme_target: Option<String>,
+    pub(crate) theme_target: Option<String>,
     pub stage_selection: Option<String>,
     pub stage_object: Option<String>,
     pub show_sources: bool,
@@ -67,10 +67,7 @@ impl Features {
 impl App {
     pub(crate) fn import_workspace(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
-            .set_title(self.tr(
-                "Import ProPresenter workspace",
-                "Импорт рабочего пространства ProPresenter",
-            ))
+            .set_title(self.tr("Import workspace", "Импорт рабочей области"))
             .pick_folder()
         {
             self.import_path(path);
@@ -164,6 +161,7 @@ impl App {
                 self.selected_slide = 0;
                 self.selected_object = None;
                 self.workspace.presentations.push(report.presentation);
+                self.reveal_added_presentation(self.selected_presentation, false);
                 self.workspace.native_sources.push(source);
                 self.status = format!(
                     "{} {} {}",
@@ -190,16 +188,70 @@ impl App {
             && let Some(index) = order.get(position).copied()
             && let Some(slide) = p.slides.get(index)
         {
+            if slide.behavior.disabled {
+                return;
+            }
             let id = p.id.clone();
-            self.client.command(Command::Take {
-                presentation_name: p.name.clone(),
-                slide: slide.clone(),
-                next: order
-                    .get(position + 1)
-                    .and_then(|index| p.slides.get(*index))
-                    .cloned(),
+            let enabled = |i: &usize| !p.slides[order[*i]].behavior.disabled;
+            let next_pos = (position + 1..order.len()).find(enabled).or_else(|| {
+                if slide.behavior.loop_to_first {
+                    (0..position).find(enabled)
+                } else {
+                    None
+                }
             });
+            let next = next_pos.map(|i| &p.slides[order[i]]);
+            let advance =
+                slide
+                    .behavior
+                    .advance_ms
+                    .zip(next_pos)
+                    .map(|(ms, i)| ui::cues::Advance {
+                        presentation: id.clone(),
+                        source: slide.id.clone(),
+                        destination: p.slides[order[i]].id.clone(),
+                        position: i,
+                        occurrence: self.ui_state.library_occurrence.clone(),
+                        armed: Instant::now(),
+                        delay: Duration::from_millis(ms.max(100) as u64),
+                        observed: false,
+                    });
+            let destination = p.announcement;
+            let occurrence = self
+                .ui_state
+                .library_occurrence
+                .as_ref()
+                .map(|(list, index)| (list.clone(), *index, slide.id.clone(), position));
+            let channel = if destination {
+                Some(presenter_media::transport::Channel::Announcements)
+            } else {
+                slide.media.as_ref().map(|m| {
+                    if m.kind == MediaKind::Audio {
+                        presenter_media::transport::Channel::Audio
+                    } else {
+                        presenter_media::transport::Channel::Background
+                    }
+                })
+            };
+            self.client.command(p.cue(slide, next));
+            self.run_slide_actions(&slide.id);
+            if !destination {
+                self.ui_state.advance = advance;
+            }
+            self.ui_state.transport_focus = None;
+            if self.client.connected() {
+                if destination {
+                    self.ui_state.live_announcement_occurrence = occurrence;
+                } else {
+                    self.ui_state.live_occurrence = occurrence;
+                }
+                if let Some(channel) = channel {
+                    self.ui_state.transport = channel;
+                }
+            }
             self.selected_slide = index;
+            self.selected_object = None;
+            self.ui_state.slide_selection.clear();
             self.features.playback_selection = Some((id, position));
         }
     }
@@ -210,8 +262,8 @@ impl App {
         }
         if let Some(path) = rfd::FileDialog::new()
             .set_title(self.tr(
-                "Select the ProPresenter Documents folder",
-                "Выберите папку Documents/ProPresenter",
+                "Select a legacy workspace folder",
+                "Выберите папку с библиотекой и настройками",
             ))
             .pick_folder()
         {
@@ -302,7 +354,10 @@ impl App {
     pub(crate) fn feature_dialogs(&mut self, ctx: &egui::Context) {
         self.theme_dialog(ctx);
         self.arrangement_dialog(ctx);
-        self.stage_editor_dialog(ctx);
+        if !self.ui_state.desktop_layout || self.features.profile_pending || !self.show_stage_editor
+        {
+            self.stage_editor_dialog(ctx);
+        }
         self.sources_dialog(ctx);
         self.native_playlist_dialog(ctx);
         self.countdown_editor_dialog(ctx);
@@ -331,8 +386,8 @@ impl App {
             let mut open = true;
             let title = self
                 .tr(
-                    "Import ProPresenter configuration",
-                    "Импорт конфигурации ProPresenter",
+                    "Import screen and timer settings",
+                    "Импорт настроек экранов и таймеров",
                 )
                 .to_owned();
             let mut apply = false;
@@ -340,7 +395,7 @@ impl App {
                 if let Some(profile) = &self.features.profile {
                     let summary = profile.summary();
                     ui.label(self.tr("Native configuration originals are kept for recovery.", "Исходные файлы конфигурации сохраняются для восстановления."));
-                    for version in &summary.application_versions { ui.small(format!("ProPresenter {}.{}.{} ({})", version.major, version.minor, version.patch, version.build)); }
+                    for version in &summary.application_versions { ui.small(format!("{} {}.{}.{} ({})",self.tr("Source version","Версия источника"),version.major, version.minor, version.patch, version.build)); }
                     ui.separator();
                     egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                         ui.strong(self.tr("Screens", "Экраны"));
@@ -349,14 +404,22 @@ impl App {
                             for output in &screen.outputs { ui.small(format!("{} × {} · {}", output.width, output.height, output.name)); }
                         }
                         ui.separator(); ui.strong(self.tr("Timers", "Таймеры"));
-                        for timer in &summary.timers { ui.label(format!("{} · {:?}", timer.name, timer.timer)); }
+                        for timer in profile.paused_timers() {
+                            let caption=match timer.kind(){
+                                TimerKind::Countdown=>self.tr("Countdown timer","Таймер обратного отсчета"),
+                                TimerKind::Clock=>self.tr("Countdown to time","Отсчет до времени"),
+                                TimerKind::Elapsed=>self.tr("Elapsed time","Прошедшее время"),
+                            };
+                            let time=if let Some(m)=timer.local_minute{format!("{:02}:{:02}:{:02}",m/60,m%60,timer.timing.local_second)}else{format_stage_timer(&timer,StageTimerFormat::HoursMinutesSeconds)};
+                            ui.label(format!("{} · {}  {}",timer.name,caption,time));
+                        }
                         ui.separator(); ui.strong(self.tr("Stage layouts", "Сценические макеты"));
                         for layout in &summary.stage_layouts { ui.label(format!("{} · {}", layout.slide.name, layout.elements.len())); }
                         for warning in &summary.warnings { ui.small(warning); }
                     });
                     ui.separator();
-                    ui.label(self.tr("Imported outputs start as disabled placeholders. Countdown timers start paused.",
-                        "Импортированные выходы создаются отключёнными. Таймеры обратного отсчёта создаются на паузе."));
+                    ui.label(self.tr("Imported outputs start as disabled placeholders. Timers start paused.",
+                        "Импортированные выходы создаются отключёнными. Все таймеры создаются на паузе."));
                     apply = ui.add_enabled(self.client.snapshot().connected, egui::Button::new(self.tr("Import screens, Stage and timers", "Импортировать экраны, Stage и таймеры"))).clicked();
                 }
             });
@@ -434,10 +497,12 @@ impl App {
                             ui.label(&source.name);
                             ui.small(match source.kind.as_str() {
                                 "propresenter-playlist" => {
-                                    self.tr("ProPresenter playlist", "Плейлист ProPresenter")
+                                    self.tr("Imported playlist", "Импортированный плейлист")
                                 }
-                                "propresenter-configuration" => self
-                                    .tr("ProPresenter configuration", "Конфигурация ProPresenter"),
+                                "propresenter-configuration" => {
+                                    self.tr("Imported settings", "Импортированные настройки")
+                                }
+                                "font" => self.tr("Embedded font", "Встроенный шрифт"),
                                 "powerpoint" => "PowerPoint",
                                 _ => &source.kind,
                             });
@@ -480,10 +545,12 @@ impl App {
                             if source.kind == "propresenter-configuration"
                                 && source.name == "Timers"
                                 && ui
-                                    .button(self.tr(
-                                        "Export countdown settings…",
-                                        "Экспорт настроек отсчёта…",
-                                    ))
+                                    .button(
+                                        self.tr(
+                                            "Export timer settings…",
+                                            "Экспорт настроек таймеров…",
+                                        ),
+                                    )
                                     .clicked()
                             {
                                 export_timers = Some(source.clone());
@@ -539,7 +606,7 @@ impl App {
         }
         if let Some(source) = export_timers {
             let result = self.stored_profile_for_source(&source).and_then(|profile| {
-                let countdown_ids: std::collections::HashSet<_> = profile
+                let timer_ids: std::collections::HashSet<_> = profile
                     .paused_timers()
                     .into_iter()
                     .map(|timer| timer.id)
@@ -550,7 +617,7 @@ impl App {
                     .state
                     .timers
                     .into_iter()
-                    .filter(|timer| countdown_ids.contains(&timer.id))
+                    .filter(|timer| timer_ids.contains(&timer.id))
                     .collect();
                 profile
                     .export_countdowns(&timers)
@@ -563,8 +630,8 @@ impl App {
                             Ok(()) => {
                                 self.status = self
                                     .tr(
-                                        "Countdown names and durations exported.",
-                                        "Имена и длительность отсчётов экспортированы.",
+                                        "Timer settings exported.",
+                                        "Настройки таймеров экспортированы.",
                                     )
                                     .into()
                             }
@@ -613,6 +680,10 @@ impl App {
         if !self.show_theme_picker {
             return;
         }
+        if self.ui_state.desktop_layout {
+            self.desktop_gallery(ctx);
+            return;
+        }
         let mut open = true;
         let mut apply = None;
         let mut edit_theme = None;
@@ -644,7 +715,7 @@ impl App {
                         .button(self.tr("Import theme…", "Импортировать тему…"))
                         .clicked()
                         && let Some(path) = rfd::FileDialog::new()
-                            .add_filter("ProPresenter Theme", &["proTheme", "zip"])
+                            .add_filter(self.tr("Theme", "Тема"), &["proTheme", "zip"])
                             .pick_file()
                     {
                         self.import_path(path);
@@ -670,6 +741,7 @@ impl App {
                         theme.id = new_id();
                         theme.name = format!("{} — {}", theme.name, self.tr("Theme", "Тема"));
                         theme.category = "Theme".into();
+                        theme.announcement = false;
                         theme.source_path = None;
                         theme.arrangements.clear();
                         theme.selected_arrangement = None;
@@ -678,7 +750,7 @@ impl App {
                             slide.notes.clear();
                             slide.transition_ms = 350;
                             for object in &mut slide.objects {
-                                object.id = new_id();
+                                object.renew_id();
                             }
                         }
                         self.workspace.presentations.push(theme);
@@ -896,99 +968,7 @@ fn playlist_ids(
     }
 }
 
-fn themed_slide(source: &Slide, template: &Slide, media: bool) -> Slide {
-    let mut result = source.clone();
-    let contents: Vec<_> = source
-        .objects
-        .iter()
-        .filter_map(|o| match &o.content {
-            ObjectContent::Text { text } => Some((o.id.clone(), text.text.clone())),
-            _ => None,
-        })
-        .collect();
-    let count = template
-        .objects
-        .iter()
-        .filter(|o| matches!(o.content, ObjectContent::Text { .. }))
-        .count();
-    let mut text_index = 0;
-    result.background = template.background;
-    result.objects = template
-        .objects
-        .iter()
-        .cloned()
-        .map(|mut object| {
-            object.id = new_id();
-            object.rect.x *= source.width / template.width;
-            object.rect.width *= source.width / template.width;
-            object.rect.y *= source.height / template.height;
-            object.rect.height *= source.height / template.height;
-            if let ObjectContent::Text { text } = &mut object.content {
-                text.text = if count == 1 {
-                    contents
-                        .iter()
-                        .map(|(_, text)| text.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                } else if text_index + 1 == count {
-                    contents
-                        .iter()
-                        .skip(text_index)
-                        .map(|(_, text)| text.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                } else {
-                    contents
-                        .get(text_index)
-                        .map(|(_, text)| text.clone())
-                        .unwrap_or_default()
-                };
-                if let Some((id, _)) = contents.get(text_index) {
-                    object.id = id.clone();
-                }
-                text.spans.clear();
-                text.font_size *= source.height / template.height;
-                text_index += 1;
-            }
-            object
-        })
-        .collect();
-    // Theme typography may replace text boxes; slide artwork is content. Keep
-    // original images/shapes below the new text, and avoid duplicating unchanged
-    // theme decorations when the same theme is applied again.
-    let artwork: Vec<_> = source
-        .objects
-        .iter()
-        .filter(|object| !matches!(object.content, ObjectContent::Text { .. }))
-        .filter(|object| {
-            !result.objects.iter().any(|candidate| {
-                let mut candidate = candidate.clone();
-                candidate.id.clone_from(&object.id);
-                candidate == **object
-            })
-        })
-        .cloned()
-        .collect();
-    let insertion = result
-        .objects
-        .iter()
-        .position(|object| matches!(object.content, ObjectContent::Text { .. }))
-        .unwrap_or(result.objects.len());
-    result.objects.splice(insertion..insertion, artwork);
-    if count == 0 {
-        result.objects.extend(
-            source
-                .objects
-                .iter()
-                .filter(|object| matches!(object.content, ObjectContent::Text { .. }))
-                .cloned(),
-        );
-    }
-    if media {
-        result.media = template.media.clone();
-    }
-    result
-}
+pub(crate) use presenter_core::themed_slide;
 
 #[cfg(test)]
 mod tests {
@@ -997,6 +977,8 @@ mod tests {
     fn applying_theme_keeps_slide_artwork_and_does_not_duplicate_decorations() {
         let mut source = Slide::text("Source", "Original content", "");
         let artwork = SlideObject {
+            builds: Default::default(),
+            appearance: Default::default(),
             id: new_id(),
             name: "Slide logo".into(),
             rect: Default::default(),

@@ -58,6 +58,8 @@ fn extracts_and_relinks_native_package_images_and_looping_media() {
     let d = tempfile::tempdir().unwrap();
     let mut p = presenter_core::Workspace::demo().presentations.remove(0);
     p.slides[0].media = Some(MediaAsset {
+        markers: Vec::new(),
+        presentation: Default::default(),
         id: presenter_core::new_id(),
         name: "Background".into(),
         path: "/Users/operator/Media/background.mp4".into(),
@@ -66,6 +68,8 @@ fn extracts_and_relinks_native_package_images_and_looping_media() {
         muted: true,
     });
     p.slides[0].objects.push(SlideObject {
+        builds: Default::default(),
+        appearance: Default::default(),
         id: presenter_core::new_id(),
         name: "Logo".into(),
         rect: Default::default(),

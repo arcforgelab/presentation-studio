@@ -1,0 +1,12 @@
+Ekkya Studio
+
+Предварительная сборка. Права на исходный код приложения принадлежат правообладателям.
+Отдельная лицензия на распространение оригинального кода приложения в этом репозитории не предоставлена.
+
+У сторонних библиотек, шрифтов и других компонентов свои условия использования.
+Они перечислены в папках licenses и third-party.
+
+Ekkya Studio is a commercial product under development.
+All rights reserved by the respective copyright holders. No distribution license
+for the original application code has been granted by this repository yet.
+Third-party libraries, fonts, schemas and other materials retain their own licenses.

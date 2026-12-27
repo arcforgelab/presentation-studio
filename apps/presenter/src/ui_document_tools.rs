@@ -4,7 +4,21 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct DocumentToolsState {
     properties: Option<PropertiesDraft>,
+    remove_id: Option<String>,
+    origin: Option<EditorOrigin>,
     overlay: Option<Layer>,
+}
+impl DocumentToolsState {
+    pub(super) fn forget_origin(&mut self) {
+        self.origin = None;
+    }
+}
+struct EditorOrigin {
+    document: Option<String>,
+    slide: Option<String>,
+    selection: slide_selection::SlideSelection,
+    occurrence: Option<(String, usize)>,
+    playback: Option<(String, usize)>,
 }
 struct PropertiesDraft {
     id: String,
@@ -58,48 +72,88 @@ impl App {
                     });
             });
             if selection != original {
-                let before = self.workspace.clone();
-                let was_dirty = self.dirty;
-                if selection.is_empty() {
-                    self.workspace.stage_assignments.remove(&output.id);
-                } else {
-                    self.workspace
-                        .stage_assignments
-                        .insert(output.id.clone(), selection);
-                }
-                self.dirty = true;
-                self.save();
-                if self.dirty {
-                    self.workspace = before;
-                    self.dirty = was_dirty;
-                } else {
-                    self.undo.push(before);
-                    if self.undo.len() > 80 {
-                        self.undo.remove(0);
-                    }
-                    self.redo.clear();
-                    self.client.command(Command::SetStageLayouts {
-                        layouts: self.workspace.stage_layouts.clone(),
-                        assignments: self.workspace.stage_assignments.clone(),
-                    });
-                }
+                self.assign_stage(&output.id, selection);
             }
         }
     }
+    pub(super) fn assign_stage(&mut self, output_id: &str, selection: String) {
+        if !self
+            .workspace
+            .outputs
+            .iter()
+            .any(|o| o.id == output_id && o.role == ScreenRole::Stage)
+            || !selection.is_empty()
+                && !self
+                    .workspace
+                    .stage_layouts
+                    .iter()
+                    .any(|l| l.id == selection)
+            || self
+                .workspace
+                .stage_assignments
+                .get(output_id)
+                .map(String::as_str)
+                .unwrap_or_default()
+                == selection
+        {
+            return;
+        }
+        let before = self.workspace.clone();
+        let was_dirty = self.dirty;
+        if selection.is_empty() {
+            self.workspace.stage_assignments.remove(output_id);
+        } else {
+            self.workspace
+                .stage_assignments
+                .insert(output_id.to_owned(), selection);
+        }
+        self.dirty = true;
+        self.save();
+        if self.dirty {
+            self.workspace = before;
+            self.dirty = was_dirty;
+        } else {
+            self.undo.push(self.edit_step(before));
+            if self.undo.len() > 80 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+            self.client.command(Command::SetStageLayouts {
+                layouts: self.workspace.stage_layouts.clone(),
+                assignments: self.workspace.stage_assignments.clone(),
+            });
+        }
+    }
     pub(crate) fn operator_dialog_open(&self) -> bool {
+        self.show_stage_editor || self.other_operator_dialog_open()
+    }
+    pub(crate) fn other_operator_dialog_open(&self) -> bool {
         self.ui_state.test_patterns_open
+            || self.ui_state.export_images.active()
+            || self.ui_state.edit_templates
+            || self.ui_state.activity.stop_dialog
+            || self.ui_state.new_document.is_some()
+            || self.ui_state.imports.active()
+            || self.ui_state.documents.remove_id.is_some()
+            || self.ui_state.cue_dialog.is_some()
+            || self.ui_state.rename_source.is_some()
+            || self.ui_state.clipboard_import.is_some()
+            || self.ui_state.views.has_focus_dialog()
+            || self.ui_state.capture.open
+            || self.ui_state.section_editor.is_some()
+            || self.media_ui.dialog_open()
             || self.ui_state.application_menu_open
             || self.ui_state.search_open
             || self.ui_state.text_tools_open
             || self.ui_state.looks_open
             || self.ui_state.about_open
+            || self.ui_state.check_update
             || self.ui_state.help_open
+            || self.ui_state.settings.manager
             || self.show_settings
             || self.show_screens
-            || self.show_stage_editor
             || self.show_theme_picker
             || self.show_arrangements
-            || self.show_bible
             || self.show_automation
             || self.show_welcome
             || self.close_failed
@@ -130,7 +184,7 @@ impl App {
         for slide in &mut copy.slides {
             slide.id = new_id();
             for object in &mut slide.objects {
-                object.id = new_id();
+                object.renew_id();
             }
         }
         for arrangement in &mut copy.arrangements {
@@ -141,8 +195,14 @@ impl App {
             arrangement.id = id;
         }
         self.checkpoint();
+        if let Some(library) = self.workspace.libraries.iter_mut().find(|l| {
+            l.presentation_ids
+                .contains(&self.workspace.presentations[index].id)
+        }) {
+            library.presentation_ids.push(copy.id.clone());
+        }
         self.workspace.presentations.insert(index + 1, copy);
-        self.select_document(index + 1);
+        self.reveal_added_presentation(index + 1, true);
     }
     pub(crate) fn remove_presentation(&mut self, index: usize) {
         let Some(p) = self.workspace.presentations.get(index) else {
@@ -151,6 +211,9 @@ impl App {
         let id = p.id.clone();
         self.checkpoint();
         self.workspace.presentations.remove(index);
+        for library in &mut self.workspace.libraries {
+            library.presentation_ids.retain(|value| value != &id);
+        }
         for playlist in &mut self.workspace.playlists {
             playlist.retain_presentations(|value| value != &id);
         }
@@ -163,9 +226,121 @@ impl App {
         self.selected_object = None;
         self.reflow_draft = None;
         self.features.playback_selection = None;
+        self.ui_state.slide_selection.clear();
         self.ui_state.library_occurrence = None;
     }
+    pub(crate) fn in_auxiliary_editor(&self) -> bool {
+        self.show_stage_editor
+            || self.mode == Mode::Edit
+                && self.selected().is_some_and(|p| {
+                    matches!(p.category.as_str(), "Theme" | "Props" | "Mask" | "CCLI")
+                })
+    }
+    pub(crate) fn remember_main_document(&mut self) {
+        if self.ui_state.desktop_layout && self.ui_state.documents.origin.is_none() {
+            self.ui_state.documents.origin = Some(EditorOrigin {
+                document: self.selected().map(|p| p.id.clone()),
+                slide: self.slide().map(|s| s.id.clone()),
+                selection: self.ui_state.slide_selection.clone(),
+                occurrence: self.ui_state.library_occurrence.clone(),
+                playback: self.features.playback_selection.clone(),
+            });
+        }
+    }
+    fn restore_main_document(&mut self) {
+        let Some(origin) = self.ui_state.documents.origin.take() else {
+            return;
+        };
+        let pi = self
+            .workspace
+            .presentations
+            .iter()
+            .position(|p| Some(&p.id) == origin.document.as_ref())
+            .unwrap_or(self.workspace.presentations.len());
+        self.select_document(pi);
+        if let Some(si) = self.selected().and_then(|p| {
+            p.slides
+                .iter()
+                .position(|s| Some(&s.id) == origin.slide.as_ref())
+        }) {
+            self.selected_slide = si;
+            self.ui_state.slide_selection = origin.selection;
+            self.features.playback_selection = origin.playback;
+            self.ui_state.library_occurrence = origin.occurrence;
+        }
+    }
+    pub(crate) fn is_main_mode(&self, mode: Mode) -> bool {
+        self.mode == mode
+            && !self.show_bible
+            && !(self.ui_state.desktop_layout && self.in_auxiliary_editor())
+    }
+    pub(crate) fn switch_main_mode(&mut self, ctx: &egui::Context, mode: Mode) {
+        if !self.stage_editor_can_leave(ctx) {
+            return;
+        }
+        crate::editor::shapes::cancel(ctx);
+        self.show_stage_editor = false;
+        self.show_bible = false;
+        self.restore_main_document();
+        if mode != Mode::Show && self.slide().is_none() {
+            if !self.ui_state.desktop_layout {
+                self.begin_presentation();
+            }
+            self.mode = Mode::Show;
+            return;
+        }
+        self.mode = mode;
+        if self.ui_state.desktop_layout {
+            self.ui_state.search_open = false;
+        }
+        self.reflow_draft = None;
+        self.show_theme_picker = false;
+        self.ui_state.text_tools_open = false;
+    }
+    pub(crate) fn open_bible_view(&mut self, ctx: &egui::Context) {
+        if !self.stage_editor_can_leave(ctx) {
+            return;
+        }
+        self.switch_main_mode(ctx, Mode::Show);
+        self.ui_state.bible_view.activate();
+        self.ui_state.search_open = false;
+        self.show_bible = true;
+    }
+    pub(crate) fn editor_picker(&mut self, ui: &mut egui::Ui) {
+        use toolbar::{menu, popovers};
+        menu::desktop_menu_style(ui);
+        ui.set_width(156.);
+        for (kind, en, ru) in [
+            ("Stage", "Stage Editor", "Редактор сцены"),
+            ("Theme", "Theme Editor", "Редактор тем"),
+            ("CCLI", "CCLI Editor", "Редактор CCLI"),
+            ("Props", "Overlay Editor", "Редактор оверлеев"),
+            ("Mask", "Mask Editor", "Редактор масок"),
+        ] {
+            let checked = if self.show_stage_editor {
+                kind == "Stage"
+            } else {
+                self.mode == Mode::Edit && self.selected().is_some_and(|p| p.category == kind)
+            };
+            if popovers::row(ui, self.tr(en, ru), "", checked, true).clicked() {
+                ui.close();
+                if checked || !self.stage_editor_can_leave(ui.ctx()) {
+                    return;
+                }
+                self.remember_main_document();
+                self.show_bible = false;
+                self.show_stage_editor = kind == "Stage";
+                match kind {
+                    "Stage" => {}
+                    "Theme" => self.open_theme_editor(),
+                    _ => self.open_studio_overlay(kind),
+                }
+            }
+        }
+        menu::desktop_menu_divider(ui);
+    }
     pub(crate) fn open_theme_editor(&mut self) {
+        self.remember_main_document();
         if let Some(index) = self
             .workspace
             .presentations
@@ -175,11 +350,17 @@ impl App {
             self.select_document(index);
             self.mode = Mode::Edit;
         } else {
-            self.create_document_kind("Theme", self.tr("New theme", "Новая тема"));
+            if self.ui_state.desktop_layout {
+                self.first_theme_layout();
+            } else {
+                self.create_document_kind("Theme", self.tr("New theme", "Новая тема"));
+            }
         }
     }
-    fn create_document_kind(&mut self, category: &str, name: &str) {
+    pub(crate) fn create_document_kind(&mut self, category: &str, name: &str) {
         let mut document = Presentation {
+            copyright: Default::default(),
+            announcement: false,
             id: new_id(),
             name: name.into(),
             category: category.into(),
@@ -188,7 +369,10 @@ impl App {
             selected_arrangement: None,
             source_path: None,
         };
-        if category == "Mask" {
+        if category == "CCLI" {
+            document.slides[0] = presenter_core::copyright_template();
+        }
+        if matches!(category, "Mask" | "Props") {
             document.slides[0].background = [0, 0, 0, 0];
             document.slides[0].objects.clear();
         }
@@ -197,12 +381,105 @@ impl App {
         self.select_document(self.workspace.presentations.len() - 1);
         self.mode = Mode::Edit;
     }
+    pub(crate) fn open_studio_overlay(&mut self, category: &str) {
+        self.remember_main_document();
+        if let Some(i) = self
+            .workspace
+            .presentations
+            .iter()
+            .position(|p| p.category == category)
+        {
+            self.select_document(i);
+            self.mode = Mode::Edit;
+        } else {
+            let title = if category == "CCLI" {
+                "CCLI"
+            } else if category == "Mask" {
+                self.tr("Mask", "Маска")
+            } else {
+                self.tr("Overlay", "Оверлей")
+            };
+            self.create_document_kind(category, title);
+        }
+    }
     pub(crate) fn open_overlay_editor(&mut self, layer: Layer) {
         self.ui_state.documents.overlay = Some(layer);
     }
     pub(crate) fn document_tools_dialogs(&mut self, ctx: &egui::Context) {
+        self.remove_dialog(ctx);
         self.properties_dialog(ctx);
         self.overlay_library_dialog(ctx);
+    }
+    pub(super) fn request_remove_presentation(&mut self, index: usize) {
+        self.ui_state.documents.remove_id = self
+            .workspace
+            .presentations
+            .get(index)
+            .map(|p| p.id.clone());
+    }
+    fn remove_dialog(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.ui_state.documents.remove_id.take() else {
+            return;
+        };
+        let Some(index) = self.workspace.presentations.iter().position(|p| p.id == id) else {
+            return;
+        };
+        let ru = self.workspace.language == "ru";
+        let name = &self.workspace.presentations[index].name;
+        let mut cancel = false;
+        let mut remove = false;
+        let modal = egui::Modal::new(egui::Id::new("confirm-remove-presentation"))
+            .backdrop_color(Color32::TRANSPARENT)
+            .frame(
+                egui::Frame::window(&ctx.global_style())
+                    .fill(Color32::from_gray(68))
+                    .corner_radius(7.)
+                    .inner_margin(16),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(330.);
+                ui.spacing_mut().item_spacing.y = 11.;
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::from_gray(109);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(if ru {
+                            "Удалить презентацию?"
+                        } else {
+                            "Delete presentation?"
+                        })
+                        .size(15.)
+                        .strong(),
+                    );
+                    ui.label(if ru {
+                        format!("«{name}» будет удалена из библиотеки и всех плейлистов.")
+                    } else {
+                        format!("“{name}” will be removed from the library and all playlists.")
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(45.);
+                    cancel = ui
+                        .add_sized(
+                            [110., 24.],
+                            egui::Button::new(if ru { "Отмена" } else { "Cancel" }),
+                        )
+                        .clicked();
+                    remove = ui
+                        .add_sized(
+                            [110., 24.],
+                            egui::Button::new(if ru { "Удалить" } else { "Delete" }),
+                        )
+                        .clicked();
+                });
+            });
+        if remove {
+            self.remove_presentation(index);
+            if self.ui_state.desktop_layout {
+                self.focus_source(self.ui_state.library_scope.clone());
+            }
+        } else if !cancel && !modal.should_close() {
+            self.ui_state.documents.remove_id = Some(id);
+        }
     }
     fn properties_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut draft) = self.ui_state.documents.properties.take() else {

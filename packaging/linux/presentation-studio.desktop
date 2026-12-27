@@ -1,14 +1,14 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Presentation Studio
-Name[ru]=Presentation Studio
+Name=Ekkya Studio
+Name[ru]=Ekkya Studio
 Comment=Live multimedia presentations
 Comment[ru]=Мультимедийные презентации для мероприятий
-Exec=presentation-studio
-TryExec=presentation-studio
-Icon=com.presentationstudio.Presenter
+Exec=ekkya-studio
+TryExec=ekkya-studio
+Icon=ru.ekkya.Studio
 Terminal=false
 Categories=Office;Presentation;
 StartupNotify=true
-StartupWMClass=com.presentationstudio.Presenter
+StartupWMClass=ru.ekkya.Studio

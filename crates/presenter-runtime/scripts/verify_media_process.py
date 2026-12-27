@@ -60,10 +60,10 @@ def png_size(data):
 
 
 class Runtime:
-    def __init__(self, root, directory, state, instance, env):
+    def __init__(self, root, directory, state, instance, env, bin_dir=None, plugins=None):
         self.log_path = directory / ("runtime-restart.log" if (directory / "runtime.log").exists() else "runtime.log")
         self.log = self.log_path.open("w")
-        self.process = subprocess.Popen([str(root / "target/debug/presenter-runtime"), "--headless", "--port", "0", "--instance-id", instance, "--state-dir", str(state), "--gst-plugin-path", str(root / ".local/runtime/gstreamer-1.0")], stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, env=env)
+        self.process = subprocess.Popen([str((bin_dir or root / "target/debug") / "presenter-runtime"), "--headless", "--port", "0", "--instance-id", instance, "--state-dir", str(state), "--gst-plugin-path", str(plugins or root / ".local/runtime/gstreamer-1.0")], stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, env=env)
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         self.url = None
         deadline = time.monotonic() + 10

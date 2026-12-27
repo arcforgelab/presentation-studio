@@ -21,17 +21,18 @@ import tempfile
 
 REQUIRED_PLUGINS = (
     "coreelements", "app", "playback", "typefindfunctions", "videoconvertscale",
-    "audioconvert", "audioresample", "volume", "isomp4", "libav", "level",
+    "audioconvert", "audioresample", "audiofx", "volume", "isomp4", "libav", "level",
     "autodetect", "pulseaudio", "videotestsrc", "audiotestsrc",
 )
 OPTIONAL_PLUGINS = (
     "matroska", "ogg", "vorbis", "theora", "flac", "wavparse", "wavenc",
     "png", "jpeg", "vpx", "mpg123", "audioparsers", "videoparsersbad", "alsa",
     "imagefreeze", "deinterlace", "interleave", "audiomixer", "opus", "rawparse",
+    "video4linux2", "nvcodec", "va", "x264", "x265", "flv", "rtmp2",
 )
 REQUIRED_ELEMENTS = (
     "playbin", "appsink", "qtdemux", "avdec_h264", "avdec_aac", "level",
-    "videoconvert", "audioconvert", "audioresample", "autoaudiosink", "pulsesink",
+    "videoconvert", "audioconvert", "audioresample", "scaletempo", "autoaudiosink", "pulsesink",
 )
 HOST_ONLY = re.compile(
     r"^(?:ld-linux.*|lib(?:c|m|pthread|dl|rt|util|resolv|anl|BrokenLocale)\.so(?:\..*)?"

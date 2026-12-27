@@ -243,6 +243,8 @@ pub(crate) fn read_media(action: &Message) -> Result<Option<MediaAsset>> {
         _ => Message::default(),
     };
     Ok(Some(MediaAsset {
+        markers: Vec::new(),
+        presentation: Default::default(),
         id: id(&m, 1)?,
         name,
         path,
@@ -484,6 +486,8 @@ mod tests {
     #[test]
     fn future_loop_volume_and_url_scalars_survive_independent_edits() {
         let media = MediaAsset {
+            markers: Vec::new(),
+            presentation: Default::default(),
             id: "media".into(),
             name: "clip.mp4".into(),
             path: "/old/clip.mp4".into(),

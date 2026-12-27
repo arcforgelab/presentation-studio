@@ -6,7 +6,7 @@ target/debug/presenter-runtime --state-dir /path/to/runtime-state
 target/debug/presenter-runtime --headless --port 18181
 ```
 
-The runtime owns the current slide, all enabled output windows, timers, media worker,
+The runtime owns the current slide, all enabled output windows, timers, media workers,
 and layers. Closing the operator does not end the show. The hidden controller opens
 Audience/Stage system windows only when enabled output configurations are received.
 Closing an individual output window disables that output. `POST /shutdown` explicitly
@@ -34,6 +34,11 @@ for native local clients; it is not a network Remote server or a browser API.
 | POST `/command` | `RuntimeRequest` → `RuntimeReply`, 200 accepted / 400 rejected |
 | GET/PUT `/workspace` | Complete `presenter_core::Workspace` |
 | GET `/preview/frame` | Cached PNG of media only, at most 640×360; 404 no frame / 503 encoder busy |
+| GET `/displays` | Monitor inventory and per-window dimensions, revision, error and frame counters |
+| PUT `/windowed-outputs` | `{"source":"output-id"}` opens a transient copy. `{"close":"window-id"}` closes just that copy |
+| GET/PUT `/media/transport`, `/announcements/transport`, `/audio/transport` | Independent channels and playback control |
+| GET `/media/prepared` | ID of the cued background when its decoder has a complete frame |
+| GET `/capture`, PUT `/capture/start`, POST `/capture/stop` | Capture lifecycle. Use the operator for setting sensitive destinations |
 | POST `/shutdown` | Explicit clean shutdown, 204 |
 | GET/PUT `/automation` | `presenter_automation::Catalog`, successful PUT returns 204 |
 | GET `/automation/status` | `{engine: EngineStatus, last_error: string or null}` |
@@ -41,22 +46,22 @@ for native local clients; it is not a network Remote server or a browser API.
 | POST `/automation/timelines/{id}/start` | Start timeline at zero, empty body, 204 |
 | POST `/automation/pause`, `/automation/resume`, `/automation/stop` | Control the active timeline, empty body, 204 |
 
-The operator protocol is now version **2**, requiring the shared text-container
-and capitalization semantics in both processes. A new operator refuses an older
-running show process instead of silently losing those properties. Restart an old
-show process after the event or use an isolated `--port`; no automatic termination
-is performed. This internal version is separate from the public `/v1` API.
+The operator uses local protocol version **3**. Restart the old show process after an event to use the latest routes, or rehearse on a separate port. The installer never terminates an active show. This internal version is separate from the public `/v1` API.
 
 Commands contain a version and request ID. Duplicate IDs with an identical payload
 are acknowledged without repeating a command; ID reuse with a different payload is
 rejected. The recent-request cache is bounded to 1024 IDs and 16 MiB. Inputs and
 unsupported output adapters are rejected before changing the show.
 
-PNG is solely a low-resolution operator preview; display frames use the mmap channel
-and a wgpu texture. Preview encoding runs outside the command listener, caches by
-actual frame identity, and never holds show-state/render locks. Poll at 5 Hz or less.
+Display frames use a double-buffered mapping and shared GPU textures. The operator requests a small raw preview. For PNG clients, preview encoding runs outside the command listener, caches by frame identity and releases the frame-slot lock before encoding.
 Headers `X-Frame-Sequence` and `X-Frame-Timestamp-Ns` describe the decoder frame;
 sequence numbers restart when a new worker is created.
+
+## Timers and messages
+
+Use `control_timer` with the stable timer ID and an `action`. The server advances the current value under its show lock before applying the action. `pause` preserves the current value, `start` resumes it, `reset` returns to the configured start, and `restart` resets and starts it. A clock target is resolved on each start. `configure` changes the preset without rewinding a running or paused countdown. A type change resets the timer. `start_configured`, `pause_configured` and `reset_configured` take their configuration from a cue or macro. The configured stop returns to the new initial value and stays stopped. Timer names survive a previously saved macro being called after a rename. The legacy `set_timer` accepts a complete snapshot, primarily for imports.
+
+The runtime owns timer ticks, dynamic message values, message expiry and overlay lifetimes even after the operator closes. A natural completion or a clean stop is checkpointed. A restored timer starts paused. Recovery after a forced process loss reuses the last committed state, so it can omit elapsed time since the last checkpoint. Exercise the packaged service with `scripts/verify_timer_lifecycle.py`.
 
 ## Independent automation
 
@@ -80,6 +85,8 @@ the catalog with the timeline stopped. Calendar entries already in the past are
 skipped by default; `fire_if_past: true` explicitly requests startup catch-up.
 Pause/resume/stop affect the active timeline; calendar schedules remain armed and
 manual macro triggers remain usable. Stop preserves the current rendered content.
+
+Use `PUT /automation/edit` for operator edits. Supply `before` and `after` catalogs. A stale snapshot or an active timeline rejects the change. Editing a name preserves already-handled schedules. The explicit `PUT /automation` route replaces the entire catalog. Local startup macros run when the scheduler starts. Selecting the startup option alone does not trigger them.
 
 The catalog has `macros`, `timelines`, and `schedules` arrays. A macro contains
 `id`, `name`, and `commands`; a timeline contains `id`, `name`, `duration_ms`,
@@ -150,9 +157,7 @@ Video Input has a reserved layer but no input adapter. Slide transitions crossfa
 Stage shows current/next, notes, clock, two timers and the stage message. The renderer
 is shared with the operator/editor. Placeholders do not create physical outputs.
 
-System windows and fullscreen work through eframe/wgpu. Explicit monitor binding,
-NDI, Blackmagic and Syphon are rejected when enabled. LED warping, edge blending,
-frame synchronization across GPUs, and 4K performance certification remain outstanding.
+System and windowed outputs use winit and wgpu. Each system output can bind to a specific monitor. An absent monitor records an error instead of redirecting the show to the operator's desktop. Physical device outputs, hardware edge blending, frame synchronization across GPUs, and 4K performance certification remain outstanding.
 
 `cargo test -p presenter-runtime` checks input errors, deduplicated commands, independent
 HTTP connections, persisted state, actual executable lifecycle and restore. Presentation

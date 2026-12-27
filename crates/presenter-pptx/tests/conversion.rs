@@ -137,7 +137,19 @@ fn imports_images_to_private_managed_directory_and_preserves_source_file() {
     assert_eq!(fs::read(&file).unwrap(), bytes);
     assert_eq!(report.extracted_assets.len(), 1);
     assert_eq!(fs::read(&report.extracted_assets[0]).unwrap(), png);
-    assert!(report.extracted_assets[0].starts_with(&assets));
+    // Windows canonical paths use a verbatim prefix. Resolve both sides and
+    // require the actual file to be one private staging directory below assets.
+    let extracted = fs::canonicalize(&report.extracted_assets[0]).unwrap();
+    let root = fs::canonicalize(&assets).unwrap();
+    let stage = extracted.parent().unwrap();
+    assert_eq!(stage.parent(), Some(root.as_path()));
+    assert!(
+        stage
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("pptx-")
+    );
     assert!(
         !report.extracted_assets[0]
             .to_string_lossy()
@@ -147,6 +159,42 @@ fn imports_images_to_private_managed_directory_and_preserves_source_file() {
         report.presentation.slides[0].objects[0].content,
         ObjectContent::Image { .. }
     ));
+}
+#[test]
+fn keeps_preset_geometry_editable_instead_of_flattening_it_into_boxes() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = ["star5", "hexagon", "rtTriangle", "rightArrow", "diamond", "roundRect"]
+        .iter().enumerate().map(|(i,preset)|format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="{}" name="{preset}"/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="{preset}"/><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>"#,i+1
+        )).collect::<String>();
+    let bytes = archive(base(
+        vec![("ppt/slides/slide1.xml", slide(&body))],
+        relations(&[("r1", "slide", "slides/slide1.xml", "")]),
+        r#"<p:sldId id="256" r:id="r1"/>"#,
+    ));
+    let result = import_bytes(&bytes, "Geometry", dir.path()).unwrap();
+    let kinds: Vec<_> = result.presentation.slides[0]
+        .objects
+        .iter()
+        .filter_map(|o| match &o.content {
+            ObjectContent::Shape { shape, .. } => Some(shape.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ShapeKind::Star {
+                points: 5,
+                depth: 38
+            },
+            ShapeKind::Polygon { sides: 6 },
+            ShapeKind::RightTriangle,
+            ShapeKind::Arrow,
+            ShapeKind::Diamond,
+            ShapeKind::RoundedRectangle { radius: 17 }
+        ]
+    );
 }
 #[test]
 fn editable_basic_shapes_and_unsupported_features_are_reported() {

@@ -18,8 +18,8 @@ let timers = profile.paused_timers();
 The supported source files are Workspace, Timers, Stage, Props and KeyMappings.
 All supplied source files remain available byte-for-byte through `original_file`.
 Unknown fields, device configurations, masks and graphics remain in those bytes.
-Conservative patch exports are available for existing Stage layouts and countdown
-settings. They are partial native operations, not a complete configuration round trip.
+Conservative patch exports are available for existing Stage layouts and timer
+settings. They cover only the supported fields listed below.
 
 The typed `summary()` includes logical and physical screens, Single/Mirror/
 Grouped/Edge Blend metadata, Looks and layer switches, optional themes/masks,
@@ -33,23 +33,27 @@ The runtime projection is deliberate:
 
 - `to_core_outputs()` returns at most 16 disabled logical placeholders, retaining
   screen names, identities, dimensions and supported live Look switches. It does
-  not activate hardware found on another computer. Grouped and Edge Blend remain
-  metadata until the renderer can represent them correctly. Mirror retains its
-  physical device list while projecting one logical placeholder.
-- `paused_timers()` projects countdowns only, always paused. Wall-clock and
-  elapsed timers remain typed metadata, with warnings. Overrun behavior is not
-  applied by the current runtime.
+  not activate hardware found on another computer. The standalone Migrator
+  additionally reads the summary to create Mirror, Grouped and horizontal
+  Edge Blend device slots. Check calibration, blend widths and device assignment
+  in Studio before enabling any output.
+- `paused_timers()` creates reset, stopped countdown, wall-clock and elapsed
+  timers with the configured overrun flag. The standalone Migrator writes them
+  to the new show checkpoint, including on restore from a migrated package.
 - `apply_look()` changes layer switches for matching logical screen identities.
-  Theme selection and mask geometry remain metadata; they are not claimed as
-  rendered by applying the switches.
+  The standalone Migrator also creates editable presets and assigns themes
+  and masks by unambiguous slide identity.
 - Stage graphics and supported dynamic links can be projected with
   `to_core_stage_layouts()` and `to_core_stage_assignments()`. The shared renderer
   resolves current/next text and slide snapshots, notes, clock, timer, Stage
-  message, presentation, group and slide-label bindings. Unsupported effects,
+  message, presentation, group, slide label, presentation video countdown,
+  audio countdown and capture status text. Unsupported effects,
   visibility rules, links and typography generate warnings and remain in the
   original bytes. Stable identities are required for native assignments.
-- Native audio routes and key mappings are retained, not silently applied to local
-  devices or operator shortcuts.
+- The standalone Migrator reads matching square audio maps for up to eight
+  channels, including compatible mute/solo switches. It leaves hardware
+  unassigned, ignores test tones and keeps unsupported routes muted for review.
+  User keyboard and MIDI mappings remain in the original configuration.
 
 The parser enforces source size, field/item counts, valid geometry and durations,
 identity presence, no duplicate screen/timer IDs, no conflicting arrangements,
@@ -78,11 +82,11 @@ Unprojected native layouts, data links, unknown nested fields and application
 metadata are retained. No-op export is byte-identical. The internal slide name is
 an alias of the one persisted native layout name and is rebuilt on import.
 
-`export_countdowns(&timers)` patches the name and configured duration of selected
-existing countdown identities in `Timers`. Unspecified timers and wall-clock or
-elapsed definitions retain their exact bytes. Duplicate/unknown/non-countdown IDs,
-invalid durations and oversized names are refused. Running state and remaining
-time are local playback state and do not alter the native configuration.
+`export_countdowns(&timers)` patches names, overrun flags and configured values
+for existing timer identities in `Timers`. Unspecified timers retain their exact
+bytes. Duplicate/unknown IDs, type changes, invalid durations and oversized
+names are refused. Running state and remaining time are local playback state
+and do not alter the native configuration.
 
 The operator exposes these under **File → Original import files** beside the
 corresponding retained source. Both export routes write a chosen separate file

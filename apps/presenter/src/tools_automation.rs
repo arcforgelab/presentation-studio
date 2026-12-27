@@ -41,9 +41,15 @@ impl Draft {
         serde_json::to_value(&self.catalog).map_err(|e| e.to_string())
     }
 }
-fn command_title(command: &Command, ru: bool) -> String {
+pub(crate) fn command_title(command: &Command, ru: bool) -> String {
     let tr = |en, ru_text| if ru { ru_text } else { en };
     match command {
+        Command::StepBuild { backwards } => if *backwards {
+            tr("Previous build", "Предыдущее построение")
+        } else {
+            tr("Next build", "Следующее построение")
+        }
+        .into(),
         Command::Take {
             presentation_name,
             slide,
@@ -53,15 +59,20 @@ fn command_title(command: &Command, ru: bool) -> String {
             tr("Slide", "Слайд"),
             slide.name
         ),
+        Command::ClearAudio => tr("Clear audio", "Остановить аудио").into(),
+        Command::ClearGroup { .. } => tr("Clear group", "Очистить группу").into(),
         Command::Clear { layer } => format!(
             "{}: {}",
             tr("Clear", "Очистить"),
             layer.map_or(tr("All", "Всё"), |l| crate::ui::layer_name(l, ru))
         ),
+        Command::PresentMessage { preset, .. } => preset.name.clone(),
+        Command::ToggleProp { slide, .. } => slide.name.clone(),
         Command::SetMessage { text } => format!("{}: {text}", tr("Message", "Титр")),
         Command::SetStageMessage { text } => {
             format!("{}: {text}", tr("Stage message", "Сообщение сцене"))
         }
+        Command::PlayBinMedia { media, .. } => format!("{}: {}", tr("Media", "Медиа"), media.name),
         Command::SetMedia { media } => format!(
             "{}: {}",
             tr("Media", "Медиа"),
@@ -76,12 +87,21 @@ fn command_title(command: &Command, ru: bool) -> String {
                 tr("Hide", "Скрыть")
             }
         ),
-        Command::SetTimer { timer } => format!("{}: {}", tr("Timer", "Таймер"), timer.name),
+        Command::ScreenTest { .. } => tr("Test Patterns", "Тестовые паттерны").into(),
+        Command::RemoveTimer { .. } => tr("Delete timer", "Удалить таймер").into(),
+        Command::SetTimer { timer } | Command::ControlTimer { timer, .. } => {
+            format!("{}: {}", tr("Timer", "Таймер"), timer.name)
+        }
         Command::SetOutputs { .. } => tr("Screen configuration", "Настройка экранов").into(),
         Command::SetStageLayouts { .. } => tr("Stage layouts", "Макеты сцены").into(),
         Command::SetTransition { milliseconds } => format!(
             "{}: {:.2} s",
             tr("Transition", "Переход"),
+            *milliseconds as f64 / 1000.
+        ),
+        Command::SetMediaTransition { milliseconds } => format!(
+            "{}  {:.2} s",
+            tr("Media transition", "Переход медиа"),
             *milliseconds as f64 / 1000.
         ),
         Command::SetOverlay { layer, slides } => format!(
@@ -92,6 +112,13 @@ fn command_title(command: &Command, ru: bool) -> String {
                 .map(|s| s.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
+        ),
+        Command::ApplyLook { look } => look.name.clone(),
+        Command::SetStageOnly { .. } => tr("Stage-only slides", "Слайды только на сцене").into(),
+        Command::CueVideo { media } => format!(
+            "{} · {}",
+            tr("Load video paused", "Загрузить видео на паузе"),
+            media.name
         ),
         Command::SetScreenColor { .. } => tr("Screen color", "Цвет экрана").into(),
     }
@@ -104,11 +131,10 @@ fn timeline_for(p: &Presentation, interval_ms: u64) -> Timeline {
         .map(|(position, index)| Cue {
             id: new_id(),
             at_ms: position as u64 * interval_ms,
-            commands: vec![Command::Take {
-                presentation_name: p.name.clone(),
-                slide: p.slides[*index].clone(),
-                next: order.get(position + 1).map(|i| p.slides[*i].clone()),
-            }],
+            commands: vec![p.cue(
+                &p.slides[*index],
+                order.get(position + 1).map(|i| &p.slides[*i]),
+            )],
         })
         .collect();
     Timeline {
@@ -133,6 +159,22 @@ impl App {
         let mut draft = ctx.data_mut(|d| d.get_temp::<Draft>(key));
         if draft.is_none() && connection.automation_ready {
             draft = Draft::from_value(&connection.automation).ok();
+            if let Some(item) = &mut draft
+                && let Some(tab) = self.ui_state.views.automation_tab.take()
+            {
+                item.tab = match tab {
+                    1 => Tab::Timelines,
+                    2 => Tab::Schedules,
+                    _ => Tab::Macros,
+                };
+            }
+            if let Some(d) = &mut draft
+                && let Some(id) = self.ui_state.macro_bin.focus_macro.take()
+                && let Some(i) = d.catalog.macros.iter().position(|m| m.id == id)
+            {
+                d.tab = Tab::Macros;
+                d.selected = i;
+            }
             let args: Vec<_> = std::env::args().collect();
             if let Some(value) = args
                 .iter()
@@ -286,6 +328,7 @@ impl App {
         if let Some(i) = remove {
             let id = draft.catalog.macros.remove(i).id;
             draft.catalog.schedules.retain(|s| s.macro_id != id);
+            draft.catalog.collections.forget(&id);
             draft.selected = draft
                 .selected
                 .min(draft.catalog.macros.len().saturating_sub(1));
@@ -337,7 +380,8 @@ impl App {
                                 .desired_width(f32::INFINITY),
                         );
                     }
-                    Command::SetTransition { milliseconds } => {
+                    Command::SetTransition { milliseconds }
+                    | Command::SetMediaTransition { milliseconds } => {
                         ui.add(
                             egui::DragValue::new(milliseconds)
                                 .range(0..=60000)
@@ -370,11 +414,7 @@ impl App {
                     if let Some(p) = self.selected()
                         && let Some(slide) = p.slides.get(self.selected_slide)
                     {
-                        commands.push(Command::Take {
-                            presentation_name: p.name.clone(),
-                            slide: slide.clone(),
-                            next: p.slides.get(self.selected_slide + 1).cloned(),
-                        });
+                        commands.push(p.cue(slide, p.slides.get(self.selected_slide + 1)));
                     }
                     ui.close();
                 }
@@ -549,9 +589,17 @@ impl App {
                     egui::Stroke::new(1., Color32::GRAY),
                 );
                 ui.painter().text(
-                    egui::pos2(x + 3., rect.top() + 4.),
-                    egui::Align2::LEFT_TOP,
-                    format!("{:.1}s", timeline.duration_ms as f64 * step as f64 / 10000.),
+                    egui::pos2(if step == 10 { x - 3. } else { x + 3. }, rect.top() + 4.),
+                    if step == 10 {
+                        egui::Align2::RIGHT_TOP
+                    } else {
+                        egui::Align2::LEFT_TOP
+                    },
+                    format!(
+                        "{:.1}{}",
+                        timeline.duration_ms as f64 * step as f64 / 10000.,
+                        tr("s", "с")
+                    ),
                     egui::FontId::proportional(10.),
                     Color32::GRAY,
                 );

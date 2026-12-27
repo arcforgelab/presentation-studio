@@ -16,6 +16,43 @@ fn open(directory: &std::path::Path) -> App {
 }
 
 #[test]
+fn embedded_fonts_follow_bundle_undo_restart_and_workspace_switch() {
+    let source = tempfile::tempdir().unwrap();
+    let store = presenter_store::Store::open(source.path()).unwrap();
+    let mut workspace = Workspace::demo();
+    let bytes = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
+    let id = new_id();
+    store.save_native(&id, bytes).unwrap();
+    workspace.native_sources.push(NativeSource {
+        id,
+        name: "Roboto.ttf".into(),
+        kind: "font".into(),
+    });
+    let bundle = source.path().join("fonts.presenter");
+    store.export_bundle(&bundle, &workspace).unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    let mut app = open(destination.path());
+    app.open_bundle(bundle);
+    assert_eq!(app.renderer.workspace_fonts()[0].as_slice(), bytes);
+    app.undo();
+    assert!(app.renderer.workspace_fonts().is_empty());
+    app.redo();
+    assert_eq!(app.renderer.workspace_fonts()[0].as_slice(), bytes);
+    app.save();
+    drop(app);
+    let mut app = open(destination.path());
+    assert_eq!(app.renderer.workspace_fonts()[0].as_slice(), bytes);
+    let other = app
+        .store
+        .as_ref()
+        .unwrap()
+        .add_slot(&Workspace::default())
+        .unwrap();
+    app.switch_workspace(&other).unwrap();
+    assert!(app.renderer.workspace_fonts().is_empty());
+}
+
+#[test]
 fn unreadable_workspace_is_never_replaced_by_empty_autosave_or_import() {
     let dir = tempfile::tempdir().unwrap();
     let mut future = Workspace::demo();
@@ -398,4 +435,110 @@ fn selected_arrangement_survives_native_import_edit_restart_and_portable_roundtr
             .selected_arrangement
             .is_none()
     );
+}
+
+#[test]
+fn interactive_import_routes_copy_without_losing_unknown_fields_or_undo() {
+    use presenter_compat::wire::Message;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("repeat.pro");
+    let mut root = Message::parse(&std::fs::read(fixture()).unwrap()).unwrap();
+    root.push(33333, 2, b"untouched".to_vec());
+    let mut original_id = root.child(2).unwrap();
+    original_id.set_text(33333, "inner");
+    root.set_child(2, &original_id);
+    std::fs::write(&path, root.encode()).unwrap();
+    let mut app = open(dir.path());
+    app.ui_state.desktop_layout = true;
+    app.workspace.libraries.push(Library {
+        id: "target".into(),
+        name: "Целевая".into(),
+        presentation_ids: vec![],
+    });
+    app.workspace.playlists.push(Playlist {
+        id: "event".into(),
+        name: "План".into(),
+        presentation_ids: vec![],
+        sections: vec![],
+    });
+    let dest = ui::import::Destination {
+        library: Some("target".into()),
+        playlist: Some("event".into()),
+    };
+    app.import_path_to(path.clone(), Some(&dest));
+    let first = app.workspace.presentations[0].clone();
+    assert_eq!(app.workspace.library_of(&first.id), Some("target"));
+    let before = app.workspace.clone();
+    for n in 1..=2 {
+        app.import_path_to(path.clone(), Some(&dest));
+        let copy = &app.workspace.presentations[n];
+        assert_eq!(copy.name, format!("{}-{n}", first.name));
+        assert_ne!(first.id, copy.id);
+        assert_eq!(copy.slides.len(), first.slides.len());
+        for (a, b) in first.slides.iter().zip(&copy.slides) {
+            assert_ne!(a.id, b.id);
+            assert_eq!(a.behavior, b.behavior);
+            assert_eq!(a.objects, b.objects);
+        }
+        assert_eq!(app.workspace.library_of(&copy.id), Some("target"));
+        assert_eq!(
+            app.workspace.playlists.last().unwrap().presentation_ids[n],
+            copy.id
+        );
+        let raw = app.native[&copy.id].export(copy).unwrap();
+        let parsed = Message::parse(&raw).unwrap();
+        assert_eq!(parsed.child(2).unwrap().text(33333), "inner");
+        assert_eq!(parsed.text(33333), "untouched");
+        assert_eq!(
+            presenter_compat::ProDocument::parse(&raw)
+                .unwrap()
+                .presentation()
+                .name,
+            copy.name
+        );
+    }
+    app.undo();
+    app.undo();
+    assert_eq!(app.workspace.presentations, before.presentations);
+    assert_eq!(app.workspace.libraries, before.libraries);
+    assert_eq!(app.workspace.playlists, before.playlists);
+    app.redo();
+    app.save();
+    assert_eq!(
+        app.store
+            .as_ref()
+            .unwrap()
+            .load_native(&first.id)
+            .unwrap()
+            .unwrap(),
+        root.encode()
+    );
+    drop(app);
+    let reopened = open(dir.path());
+    assert_eq!(reopened.workspace.presentations.len(), 2);
+    assert_eq!(reopened.workspace.presentations[0], first);
+    let copy = &reopened.workspace.presentations[1];
+    assert_eq!(reopened.native[&copy.id].presentation().id, copy.id);
+    assert_eq!(
+        reopened.native[&copy.id].presentation().slides[0].id,
+        copy.slides[0].id
+    );
+}
+
+#[test]
+fn interactive_import_waits_for_destination_and_rejects_stale_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open(dir.path());
+    app.ui_state.desktop_layout = true;
+    let before = app.workspace.clone();
+    app.begin_file_import(fixture());
+    assert!(app.operator_dialog_open());
+    assert_eq!(app.workspace.presentations, before.presentations);
+    let bad = ui::import::Destination {
+        library: None,
+        playlist: Some(new_id()),
+    };
+    app.import_path_to(fixture(), Some(&bad));
+    assert_eq!(app.workspace.presentations, before.presentations);
+    assert!(app.native.is_empty());
 }

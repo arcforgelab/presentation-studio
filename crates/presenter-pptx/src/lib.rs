@@ -113,6 +113,8 @@ pub fn import_bytes(bytes: &[u8], name: &str, assets_dir: &Path) -> Result<Impor
         return Err(Error::Invalid("presentation contains no slides".into()));
     }
     let presentation = Presentation {
+        copyright: Default::default(),
+        announcement: false,
         id: new_id(),
         name: name.to_owned(),
         category: "PowerPoint".into(),
@@ -225,6 +227,7 @@ impl Context<'_> {
             }
         }
         let mut slide = Slide {
+            behavior: Default::default(),
             id: new_id(),
             name: child(root, "cSld")
                 .and_then(|n| n.attribute("name"))

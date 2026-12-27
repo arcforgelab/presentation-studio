@@ -1,6 +1,6 @@
 //! Independently drawn editor controls, following the supplied inspector's grouping.
 use egui::{Color32, Sense, Stroke, Vec2};
-use presenter_core::{ObjectContent, ObjectFill, Rect, SlideObject};
+use presenter_core::{Color, ObjectContent, ObjectFill, Rect, SlideObject};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Tab {
@@ -29,9 +29,90 @@ fn rotate(vector: Vec2, radians: f32) -> Vec2 {
     )
 }
 
+pub(crate) fn copy_modifier(modifiers: egui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.alt
+    } else {
+        modifiers.ctrl
+    }
+}
+
+pub(crate) fn rotate_modifier(modifiers: egui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.mac_cmd
+    } else {
+        modifiers.alt
+    }
+}
+
+/// Keep the original rectangle until release. A late pointer event or moving
+/// back towards a minimum size must not accumulate rounding or clamping error.
+#[derive(Clone, Copy)]
+pub(crate) struct HandleDrag {
+    bounds: Rect,
+    rotation: f32,
+    handle: usize,
+    from_center: bool,
+    rotate: bool,
+}
+
+impl HandleDrag {
+    pub(crate) fn new(
+        object: &SlideObject,
+        handle: usize,
+        modifiers: egui::Modifiers,
+        can_rotate: bool,
+    ) -> Self {
+        Self {
+            bounds: object.rect,
+            rotation: object.rotation,
+            handle,
+            from_center: copy_modifier(modifiers),
+            rotate: can_rotate && rotate_modifier(modifiers),
+        }
+    }
+    pub(crate) fn apply(self, object: &mut SlideObject, delta: Vec2, shift: bool) {
+        if self.rotate {
+            let r = self.bounds;
+            let center = egui::pos2(r.x + r.width * 0.5, r.y + r.height * 0.5);
+            let corners = rotated_corners(r, self.rotation);
+            let origin = if self.handle < 4 {
+                corners[self.handle]
+            } else {
+                corners[self.handle - 4].lerp(corners[(self.handle - 3) % 4], 0.5)
+            };
+            let start = origin - center;
+            let end = start + delta;
+            if end.length_sq() < 0.001 || start.length_sq() < 0.001 {
+                return;
+            }
+            let angle = self.rotation + (end.angle() - start.angle()).to_degrees();
+            object.rotation = (if shift {
+                (angle / 15.).round() * 15.
+            } else {
+                angle
+            })
+            .rem_euclid(360.);
+        } else {
+            let mut rect = resize_corner(
+                self.bounds,
+                self.rotation,
+                self.handle,
+                if self.from_center { delta * 2. } else { delta },
+                object.appearance.aspect_locked || shift,
+            );
+            if self.from_center {
+                rect.x = self.bounds.x + (self.bounds.width - rect.width) * 0.5;
+                rect.y = self.bounds.y + (self.bounds.height - rect.height) * 0.5;
+            }
+            object.rect = rect;
+        }
+    }
+}
+
 /// Resize along the object's own axes. The opposite corner remains fixed on the
 /// slide, including for rotated objects; Shift keeps the existing aspect ratio.
-pub(super) fn resize_corner(
+pub(crate) fn resize_corner(
     rect: Rect,
     rotation: f32,
     corner: usize,
@@ -41,16 +122,37 @@ pub(super) fn resize_corner(
     if delta == Vec2::ZERO {
         return rect;
     }
-    let (x_sign, y_sign) = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)][corner];
+    let (x_sign, y_sign) = [
+        (-1.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 1.0),
+        (-1.0, 1.0),
+        (0., -1.),
+        (1., 0.),
+        (0., 1.),
+        (-1., 0.),
+    ][corner];
     let radians = rotation.to_radians();
     let local_delta = rotate(delta, -radians);
     let requested_width = rect.width + x_sign * local_delta.x;
     let requested_height = rect.height + y_sign * local_delta.y;
-    let mut width = requested_width.clamp(1.0, 32768.0);
-    let mut height = requested_height.clamp(1.0, 32768.0);
+    // An edge handle moves one axis only. A native line can have zero
+    // thickness, so applying the interactive minimum to both would distort it.
+    let mut width = if x_sign == 0. {
+        rect.width
+    } else {
+        requested_width.clamp(1.0, 32768.0)
+    };
+    let mut height = if y_sign == 0. {
+        rect.height
+    } else {
+        requested_height.clamp(1.0, 32768.0)
+    };
     if locked && rect.width > 0.0 && rect.height > 0.0 {
-        let width_anchor = (f64::from(local_delta.x) / f64::from(rect.width)).abs()
-            >= (f64::from(local_delta.y) / f64::from(rect.height)).abs();
+        let width_anchor = y_sign == 0.
+            || x_sign != 0.
+                && (f64::from(local_delta.x) / f64::from(rect.width)).abs()
+                    >= (f64::from(local_delta.y) / f64::from(rect.height)).abs();
         let requested = if width_anchor {
             requested_width
         } else {
@@ -58,7 +160,11 @@ pub(super) fn resize_corner(
         };
         (width, height) = proportional_size(rect, requested, width_anchor);
     }
-    let anchor = rotated_corners(rect, rotation)[(corner + 2) % 4];
+    let anchor = egui::pos2(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5)
+        - rotate(
+            Vec2::new(x_sign * rect.width * 0.5, y_sign * rect.height * 0.5),
+            radians,
+        );
     let center = anchor
         + rotate(
             Vec2::new(x_sign * width / 2.0, y_sign * height / 2.0),
@@ -93,8 +199,13 @@ fn align(rect: &mut Rect, alignment: Alignment, slide_width: f32, slide_height: 
     }
 }
 
-fn alignment_button(ui: &mut egui::Ui, alignment: Alignment, label: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(29.0, 25.0), Sense::click());
+fn alignment_button(
+    ui: &mut egui::Ui,
+    width: f32,
+    alignment: Alignment,
+    label: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 25.0), Sense::click());
     if response.hovered() {
         ui.painter()
             .rect_filled(rect, 3.0, Color32::from_white_alpha(24));
@@ -152,10 +263,22 @@ pub(crate) fn geometry(
     slide_height: f32,
     russian: bool,
 ) -> bool {
+    geometry_with_rotation(ui, object, slide_width, slide_height, russian, true)
+}
+
+pub(crate) fn geometry_with_rotation(
+    ui: &mut egui::Ui,
+    object: &mut SlideObject,
+    slide_width: f32,
+    slide_height: f32,
+    russian: bool,
+    rotation_enabled: bool,
+) -> bool {
     let tr = |en, ru| if russian { ru } else { en };
     let before = object.clone();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
+        let width = ((ui.available_width() - 5. * ui.spacing().item_spacing.x) / 6.).floor();
         for (alignment, en, ru) in [
             (
                 Alignment::Left,
@@ -188,20 +311,19 @@ pub(crate) fn geometry(
                 "По нижнему краю слайда",
             ),
         ] {
-            if alignment_button(ui, alignment, tr(en, ru)).clicked() {
+            if alignment_button(ui, width, alignment, tr(en, ru)).clicked() {
                 align(&mut object.rect, alignment, slide_width, slide_height);
             }
         }
     });
     ui.separator();
-    let lock_id = ui.id().with((&object.id, "aspect-lock"));
-    let mut locked = ui.data_mut(|data| data.get_temp::<bool>(lock_id).unwrap_or(false));
+    let mut locked = object.appearance.aspect_locked;
     let previous = object.rect;
     egui::Grid::new("object_geometry")
         .num_columns(3)
         .spacing([7.0, 8.0])
         .show(ui, |ui| {
-            ui.label(tr("Position", "Положение"));
+            ui.label(tr("Position", "Позиция"));
             coordinate(ui, &mut object.rect.x, "X", false);
             coordinate(ui, &mut object.rect.y, "Y", false);
             ui.end_row();
@@ -217,22 +339,31 @@ pub(crate) fn geometry(
                 height_changed,
             );
             ui.end_row();
-            ui.label(tr("Transform", "Поворот"));
-            ui.add_sized(
-                [70.0, 24.0],
-                egui::DragValue::new(&mut object.rotation)
-                    .range(-360.0..=360.0)
-                    .clamp_existing_to_range(false)
-                    .speed(0.5)
-                    .suffix("°"),
-            );
-            ui.toggle_value(&mut locked, "W:H").on_hover_text(tr(
-                "Keep width and height proportional",
-                "Сохранять соотношение ширины и высоты",
-            ));
+            ui.label(tr("Rotation", "Поворот"));
+            if rotation_enabled {
+                ui.add_sized(
+                    [70.0, 24.0],
+                    egui::DragValue::new(&mut object.rotation)
+                        .range(-360.0..=360.0)
+                        .clamp_existing_to_range(false)
+                        .speed(0.5)
+                        .suffix("°"),
+                );
+            } else {
+                ui.add_enabled(false, egui::Button::new("0°").min_size(Vec2::new(70., 24.)))
+                    .on_disabled_hover_text(tr(
+                        "Previews cannot be rotated",
+                        "Предпросмотр не поддерживает поворот",
+                    ));
+            }
+            ui.toggle_value(&mut locked, tr("W:H", "Ш:В"))
+                .on_hover_text(tr(
+                    "Keep width and height proportional",
+                    "Сохранять соотношение ширины и высоты",
+                ));
             ui.end_row();
         });
-    ui.data_mut(|data| data.insert_temp(lock_id, locked));
+    object.appearance.aspect_locked = locked;
     *object != before
 }
 
@@ -295,71 +426,398 @@ fn proportional_size(previous: Rect, requested: f32, width_anchor: bool) -> (f32
     )
 }
 
-pub(crate) fn appearance(ui: &mut egui::Ui, object: &mut SlideObject, russian: bool) -> bool {
-    let tr = |en, ru| if russian { ru } else { en };
-    let before = object.clone();
-    match &mut object.content {
-        ObjectContent::Shape {
-            fill,
-            stroke,
-            stroke_width,
-            ..
-        } => {
-            ui.horizontal(|ui| {
-                ui.label(tr("Fill", "Заливка"));
-                ui.color_edit_button_srgba_unmultiplied(fill);
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(tr("Stroke", "Обводка"));
-                ui.color_edit_button_srgba_unmultiplied(stroke);
+// egui converts through premultiplied RGBA even when the picker is closed.
+// A transparent native color may still contain RGB needed when enabled again.
+fn swatch(ui: &mut egui::Ui, color: &mut Color) {
+    let mut draft = *color;
+    if ui
+        .color_edit_button_srgba_unmultiplied(&mut draft)
+        .changed()
+    {
+        *color = draft;
+    }
+}
+
+fn outline(ui: &mut egui::Ui, label: &str, width: &mut f32, color: &mut Color, max: f32) {
+    let key = ui.id().with("outline-width");
+    ui.horizontal(|ui| {
+        let mut enabled = *width > 0.;
+        if ui.checkbox(&mut enabled, label).changed() {
+            if enabled {
+                *width = ui.data(|data| data.get_temp(key)).unwrap_or(2.);
+                if color[3] == 0 {
+                    color[3] = 255;
+                }
+            } else {
+                ui.data_mut(|data| data.insert_temp(key, *width));
+                *width = 0.;
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_enabled_ui(enabled, |ui| {
+                swatch(ui, color);
                 ui.add(
-                    egui::DragValue::new(stroke_width)
-                        .range(0.0..=32768.0)
+                    egui::DragValue::new(width)
+                        .range(0.0..=max)
+                        .clamp_existing_to_range(false)
+                        .speed(0.25)
+                        .max_decimals(2)
                         .suffix(" px"),
                 );
             });
+        });
+    });
+}
+
+pub(super) fn opacity_control(ui: &mut egui::Ui, opacity: &mut f32, label: &str) {
+    ui.horizontal(|ui| {
+        if !label.is_empty() {
+            ui.label(label);
         }
-        ObjectContent::Image { path, opacity } => {
-            ui.label(tr("Image", "Изображение"));
-            ui.add(egui::Label::new(path.as_str()).truncate())
-                .on_hover_text(path.as_str());
-            ui.add(egui::Slider::new(opacity, 0.0..=1.0).text(tr("Opacity", "Непрозрачность")));
-        }
-        ObjectContent::Text { .. } => {}
-    }
-    if !matches!(object.content, ObjectContent::Shape { .. }) || object.fill.is_some() {
-        ui.separator();
-        let mut enabled = object.fill.is_some();
+        // Leave room for the numeric value, including a three-digit percent.
+        ui.spacing_mut().slider_width = (ui.available_width() - 66.).max(36.);
+        let mut percent = *opacity * 100.;
         if ui
-            .checkbox(&mut enabled, tr("Background fill", "Фоновая заливка"))
+            .add(
+                egui::Slider::new(&mut percent, 0.0..=100.)
+                    .clamping(egui::SliderClamping::Edits)
+                    .suffix("%")
+                    .max_decimals(1),
+            )
             .changed()
         {
-            object.fill = enabled.then_some(ObjectFill::Solid {
-                color: [0, 0, 0, 255],
-            });
+            *opacity = percent / 100.;
         }
-        match &mut object.fill {
-            Some(ObjectFill::Solid { color }) => {
-                ui.color_edit_button_srgba_unmultiplied(color);
-            }
-            Some(ObjectFill::Image { path, opacity }) => {
-                ui.add(egui::Label::new(path.as_str()).truncate())
-                    .on_hover_text(path.as_str());
-                ui.add(
-                    egui::Slider::new(opacity, 0.0..=1.0)
-                        .text(tr("Fill opacity", "Непрозрачность заливки")),
+    });
+}
+
+fn image_properties(ui: &mut egui::Ui, path: &str, opacity: &mut f32, label: &str) {
+    ui.add(egui::Label::new(path).truncate())
+        .on_hover_text(path);
+    ui.label(label);
+    opacity_control(ui, opacity, "");
+}
+
+pub(crate) fn appearance(ui: &mut egui::Ui, object: &mut SlideObject, russian: bool) -> bool {
+    let tr = |en, ru| if russian { ru } else { en };
+    let before = object.clone();
+    ui.push_id(("object-appearance", &object.id), |ui| {
+        // Keep the complete disabled fill in this editor session, including
+        // the image path and opacity. None is the document's disabled state.
+        let key = ui.id().with("background");
+        let shape = matches!(object.content, ObjectContent::Shape { .. });
+        if !shape
+            || object.fill.is_some()
+            || ui.data(|data| data.get_temp::<ObjectFill>(key).is_some())
+        {
+            ui.horizontal(|ui| {
+                let mut enabled = object.fill.is_some();
+                let label = if shape || matches!(object.content, ObjectContent::Image { .. }) {
+                    tr("Background fill", "Фоновая заливка")
+                } else {
+                    tr("Fill", "Заливка")
+                };
+                if ui.checkbox(&mut enabled, label).changed() {
+                    if let Some(fill) = object.fill.take() {
+                        ui.data_mut(|data| data.insert_temp(key, fill));
+                    } else {
+                        object.fill = Some(ui.data(|data| data.get_temp(key)).unwrap_or(
+                            ObjectFill::Solid {
+                                color: [0, 0, 0, 255],
+                            },
+                        ));
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    match &mut object.fill {
+                        Some(ObjectFill::Solid { color }) => swatch(ui, color),
+                        None => {
+                            let mut last = match ui.data(|data| data.get_temp(key)) {
+                                Some(ObjectFill::Solid { color }) => color,
+                                Some(ObjectFill::Image { .. }) => return,
+                                None => [0, 0, 0, 255],
+                            };
+                            ui.add_enabled_ui(false, |ui| swatch(ui, &mut last));
+                        }
+                        _ => {}
+                    }
+                });
+            });
+            if let Some(ObjectFill::Image { path, opacity }) = &mut object.fill {
+                image_properties(
+                    ui,
+                    path,
+                    opacity,
+                    tr("Fill opacity", "Непрозрачность заливки"),
                 );
             }
-            None => {}
+            ui.separator();
         }
-    }
+        match &mut object.content {
+            ObjectContent::Shape {
+                shape,
+                fill,
+                stroke,
+                stroke_width,
+            } => {
+                let was_closed = shape.closed();
+                super::shapes::parameters(ui, shape, russian);
+                if was_closed && !shape.closed() && (*stroke_width == 0. || stroke[3] == 0) {
+                    // Opening a filled path would otherwise make it disappear.
+                    *stroke_width = (*stroke_width).max(2.);
+                    *stroke = if fill[3] > 0 { *fill } else { [255; 4] };
+                }
+                if shape.closed() {
+                    let alpha_key = ui.id().with("shape-alpha");
+                    ui.horizontal(|ui| {
+                        let mut enabled = fill[3] != 0;
+                        if ui.checkbox(&mut enabled, tr("Fill", "Заливка")).changed() {
+                            if enabled {
+                                fill[3] = ui.data(|data| data.get_temp(alpha_key)).unwrap_or(255);
+                            } else {
+                                ui.data_mut(|data| data.insert_temp(alpha_key, fill[3]));
+                                fill[3] = 0;
+                            }
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_enabled_ui(enabled, |ui| swatch(ui, fill));
+                        });
+                    });
+                    ui.separator();
+                }
+                outline(ui, tr("Stroke", "Контур"), stroke_width, stroke, 32768.);
+            }
+            ObjectContent::Image { path, opacity } => {
+                image_properties(
+                    ui,
+                    path,
+                    opacity,
+                    tr("Image opacity", "Непрозрачность изображения"),
+                );
+            }
+            ObjectContent::Text { text } => {
+                let fx = &mut text.effects;
+                outline(
+                    ui,
+                    tr("Text outline", "Контур текста"),
+                    &mut fx.outline_width,
+                    &mut fx.outline_color,
+                    96.,
+                );
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut fx.shadow, tr("Text shadow", "Тень текста"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_enabled_ui(fx.shadow, |ui| swatch(ui, &mut fx.shadow_color));
+                    });
+                });
+            }
+        }
+    });
     *object != before
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use presenter_core::ShapeKind;
+
+    fn frame(
+        ctx: &egui::Context,
+        width: f32,
+        events: Vec<egui::Event>,
+        mut draw: impl FnMut(&mut egui::Ui),
+    ) -> egui::FullOutput {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(width, 900.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let right = ui.available_rect_before_wrap().right();
+                draw(ui);
+                assert!(
+                    ui.min_rect().right() <= right + 1.,
+                    "inspector overflow {:?} > {right}",
+                    ui.min_rect()
+                );
+            },
+        );
+        output.textures_delta.clear();
+        output
+    }
+
+    fn caption(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing {label}"))
+    }
+
+    fn toggle(ctx: &egui::Context, object: &mut SlideObject, label: &str) {
+        let mut draw = |ui: &mut egui::Ui| {
+            appearance(ui, object, true);
+        };
+        let pos = caption(&frame(ctx, 229., vec![], &mut draw), label);
+        for pressed in [true, false] {
+            frame(
+                ctx,
+                229.,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                &mut draw,
+            );
+        }
+    }
+
+    #[test]
+    fn desktop_tabs_follow_selection_without_editing_the_slide() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::App::open(&ctx, dir.path().to_owned(), 0, true, None, false, false);
+        app.ui_state.desktop_layout = true;
+        app.workspace.language = "ru".into();
+        let p = &mut app.workspace.presentations[app.selected_presentation];
+        p.category.clear();
+        let slide = &mut p.slides[app.selected_slide];
+        *slide = presenter_core::Slide::text("Slide", "Test", "");
+        let mut shape = slide.objects[0].clone();
+        shape.renew_id();
+        shape.appearance.opacity = 0.35625;
+        shape.content = ObjectContent::Shape {
+            shape: ShapeKind::Rectangle,
+            fill: [99, 42, 24, 0],
+            stroke: [255; 4],
+            stroke_width: 0.,
+        };
+        slide.objects.push(shape);
+        let original = slide.clone();
+        for width in [282., 246.] {
+            for selected in [None, Some(0), Some(1), None] {
+                app.selected_object = selected;
+                let output = frame(&ctx, width, vec![], |ui| app.desktop_inspector(ui));
+                let tabs = if selected.is_some() {
+                    ["Фигура", "Текст", "Построение"]
+                } else {
+                    ["Презентация", "Слайд", "Построение"]
+                };
+                for (n, label) in tabs.into_iter().enumerate() {
+                    let pos = caption(&output, label);
+                    assert!(
+                        (pos.x - (n as f32 + 0.5) * width / 3.).abs() <= 2.,
+                        "{label} at {pos:?}"
+                    );
+                }
+                assert_eq!(app.slide(), Some(&original));
+            }
+        }
+        assert!(app.undo.is_empty());
+    }
+
+    #[test]
+    fn shape_switches_restore_original_alpha_and_stroke() {
+        let ctx = egui::Context::default();
+        let mut object = presenter_core::Slide::text("Slide", "Test", "")
+            .objects
+            .remove(0);
+        object.content = ObjectContent::Shape {
+            shape: ShapeKind::Ellipse,
+            fill: [129, 25, 77, 143],
+            stroke: [25, 17, 91, 255],
+            stroke_width: 3.75,
+        };
+        let original = object.clone();
+        toggle(&ctx, &mut object, "Заливка");
+        toggle(&ctx, &mut object, "Контур");
+        assert!(matches!(
+            object.content,
+            ObjectContent::Shape {
+                fill: [129, 25, 77, 0],
+                stroke_width: 0.,
+                ..
+            }
+        ));
+        toggle(&ctx, &mut object, "Заливка");
+        toggle(&ctx, &mut object, "Контур");
+        assert_eq!(object, original);
+    }
+
+    #[test]
+    fn image_fill_toggle_remembers_the_right_object_and_text_effects_are_editable() {
+        let ctx = egui::Context::default();
+        let mut a = presenter_core::Slide::text("Slide", "Test", "")
+            .objects
+            .remove(0);
+        let mut b = a.clone();
+        b.renew_id();
+        a.fill = Some(ObjectFill::Image {
+            path: "a/long/path/that/should/be/truncated/in/the/inspector/image.png".into(),
+            opacity: 0.3725,
+        });
+        b.fill = Some(ObjectFill::Solid {
+            color: [12, 27, 91, 0],
+        });
+        let original = (a.clone(), b.clone());
+        for object in [&mut a, &mut b] {
+            toggle(&ctx, object, "Заливка");
+            assert!(object.fill.is_none());
+        }
+        toggle(&ctx, &mut a, "Заливка");
+        toggle(&ctx, &mut b, "Заливка");
+        assert_eq!((&a, &b), (&original.0, &original.1));
+        toggle(&ctx, &mut a, "Контур текста");
+        toggle(&ctx, &mut a, "Тень текста");
+        assert!(
+            matches!(&a.content, ObjectContent::Text { text } if text.effects.outline_width > 0. && text.effects.shadow)
+        );
+    }
+
+    #[test]
+    fn side_handles_preserve_thin_lines_on_the_other_axis() {
+        for thin in [0., 0.125] {
+            for side in 4..8 {
+                let vertical = side % 2 == 0;
+                let r = Rect {
+                    x: 10.,
+                    y: 20.,
+                    width: if vertical { thin } else { 100. },
+                    height: if vertical { 100. } else { thin },
+                };
+                let result = resize_corner(r, 33., side, Vec2::new(5., 8.), false);
+                assert_eq!(
+                    if vertical {
+                        result.width
+                    } else {
+                        result.height
+                    },
+                    thin
+                );
+                let opposite = (side - 4 + 2) % 4;
+                let anchor = |rect| {
+                    let points = rotated_corners(rect, 33.);
+                    points[opposite].lerp(points[(opposite + 1) % 4], 0.5)
+                };
+                assert!((anchor(r) - anchor(result)).length() < 0.001);
+            }
+        }
+    }
 
     #[test]
     fn align_to_slide_uses_document_coordinates_and_keeps_size() {
@@ -386,6 +844,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn handle_modifiers_scale_around_center_or_rotate_without_changing_bounds() {
+        let mut o = presenter_core::Slide::text("", "", "").objects.remove(0);
+        o.rect = Rect {
+            x: 20.,
+            y: 30.,
+            width: 100.,
+            height: 100.,
+        };
+        let copy = if cfg!(target_os = "macos") {
+            egui::Modifiers::ALT
+        } else {
+            egui::Modifiers::CTRL
+        };
+        let turn = if cfg!(target_os = "macos") {
+            egui::Modifiers {
+                mac_cmd: true,
+                ..Default::default()
+            }
+        } else {
+            egui::Modifiers::ALT
+        };
+        let size = HandleDrag::new(&o, 2, copy, true);
+        size.apply(&mut o, Vec2::new(15., 25.), false);
+        assert_eq!(
+            o.rect,
+            Rect {
+                x: 5.,
+                y: 5.,
+                width: 130.,
+                height: 150.
+            }
+        );
+        size.apply(&mut o, Vec2::new(5., 5.), true);
+        assert_eq!(
+            o.rect,
+            Rect {
+                x: 15.,
+                y: 25.,
+                width: 110.,
+                height: 110.
+            }
+        );
+        let before = o.rect;
+        let rotate = HandleDrag::new(&o, 5, turn, true);
+        rotate.apply(&mut o, Vec2::new(-55., 55.), true);
+        assert_eq!(o.rect, before);
+        assert_eq!(o.rotation, 90.);
+        let guarded = HandleDrag::new(&o, 2, turn, false);
+        guarded.apply(&mut o, Vec2::new(-22., 33.), false);
+        assert_eq!(o.rotation, 90.);
+        assert_ne!(o.rect, before);
+    }
     #[test]
     fn rotated_corner_resize_preserves_opposite_anchor_and_shift_ratio() {
         let original = Rect {

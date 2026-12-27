@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Подключение к Ekkya Studio</title>
+<link rel="icon" href="/assets/logo.svg"><link rel="stylesheet" href="/assets/studio.css">
+<script defer src="/assets/connect.js"></script>
+</head>
+<body class="connect">
+<main class="login">
+<a href="/" class="brand"><img src="/assets/logo.svg" width="34" height="34" alt="">Ekkya <span>Studio</span></a>
+<h1 id="heading">Вход через Ekkya</h1>
+<p id="copy">Выберите пространство, в котором вы входите в Ekkya. Подтверждение откроется на его странице.</p>
+<form id="start" hidden>
+<label for="slug">Адрес пространства</label>
+<div class="address"><input id="slug" autocapitalize="none" spellcheck="false" autocomplete="off" maxlength="64" placeholder="app" aria-describedby="help"><span>.ekkya.ru</span></div>
+<small id="help">Для входа через app.ekkya.ru оставьте поле пустым.</small>
+<button class="button">Продолжить в Ekkya</button>
+</form>
+<section id="signed" hidden>
+<div class="identity"><strong id="name"></strong><p id="org"></p><small id="type"></small></div>
+<a class="button" id="space">Открыть Ekkya</a>
+<a id="manage">Управление подключениями</a>
+<button id="logout">Выйти из Studio</button>
+</section>
+<p id="error" role="alert"></p>
+<a href="/" class="back">Вернуться к Ekkya Studio</a>
+<a href="https://ekkya.ru/" class="back">На сайт Ekkya</a>
+<noscript>Для подтверждения входа включите JavaScript.</noscript>
+</main>
+</body></html>

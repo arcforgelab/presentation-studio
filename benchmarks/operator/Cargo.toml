@@ -1,0 +1,29 @@
+[package]
+name = "ekkya-operator-bench"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+image = {version = "0.25", default-features = false, features = ["png", "jpeg"] }
+ureq = {version = "3", default-features = false, features = ["json"]}
+serde_json = "1"
+gpui = {version = "=0.3.0", default-features = false, features = ["wayland"], optional = true}
+gpui_platform = {version = "=0.3.0", default-features = false, features = ["wayland"], optional = true}
+eframe = {version = "=0.36.2", default-features = false, features = ["wayland","wgpu","default_fonts"], optional = true}
+[features]
+new = ["dep:gpui", "dep:gpui_platform"]
+current = ["dep:eframe"]
+[[bin]]
+name = "gpui-window"
+path = "src/bin/gpui.rs"
+required-features = ["new"]
+[[bin]]
+name = "egui-window"
+path = "src/bin/egui.rs"
+required-features = ["current"]
+[profile.release]
+lto = "thin"
+strip = "debuginfo"

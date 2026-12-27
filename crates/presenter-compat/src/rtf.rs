@@ -270,6 +270,7 @@ pub fn encode_rich(text: &presenter_core::RichText) -> Vec<u8> {
         presenter_core::TextAlign::Left => "\\ql",
         presenter_core::TextAlign::Center => "\\qc",
         presenter_core::TextAlign::Right => "\\qr",
+        presenter_core::TextAlign::Justify => "\\qj",
     };
     let mut out = format!(
         "{{\\rtf1\\ansi\\ansicpg1252\\uc1{{\\fonttbl{{\\f0\\fnil {font};}}}}{{\\colortbl;{palette}}}\\f0\\fs{}\\cf1{align}\\sl{}\\slmult1\\b{}\\i{} ",
@@ -278,6 +279,12 @@ pub fn encode_rich(text: &presenter_core::RichText) -> Vec<u8> {
         u8::from(text.bold),
         u8::from(text.italic)
     );
+    if text.effects.underline {
+        out.push_str("\\ul ");
+    }
+    if text.effects.strikethrough {
+        out.push_str("\\strike ");
+    }
     for (range, style) in chunks {
         let (color, size, bold, italic) = style;
         let segment = escaped(&text.text[range], prefix);

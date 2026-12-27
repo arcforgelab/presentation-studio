@@ -83,6 +83,10 @@ struct State {
     draft: Document,
     open: bool,
     query: String,
+    filter: usize,
+    group_capture: Option<usize>,
+    group_draft: Vec<Swatch>,
+    group_base: Vec<Swatch>,
     capture: Option<Action>,
     error: Option<String>,
     protected_original: Option<Vec<u8>>,
@@ -93,7 +97,24 @@ fn consume_binding(ctx: &egui::Context, binding: &Binding) -> bool {
     ctx.input_mut(|input| {
         let mut consumed = false;
         input.events.retain(|event| {
-            let matches = matches!(event, egui::Event::Key { key, modifiers, pressed: true, .. } if Binding::new(*key, *modifiers) == *binding);
+            let matches = match event {
+                egui::Event::Key {
+                    key,
+                    modifiers,
+                    pressed: true,
+                    ..
+                } => Binding::new(*key, *modifiers) == *binding,
+                egui::Event::Copy if !input.modifiers.shift && !input.modifiers.alt => {
+                    Binding::new(egui::Key::C, egui::Modifiers::COMMAND) == *binding
+                }
+                egui::Event::Cut if !input.modifiers.shift && !input.modifiers.alt => {
+                    Binding::new(egui::Key::X, egui::Modifiers::COMMAND) == *binding
+                }
+                egui::Event::Paste(_) if !input.modifiers.shift && !input.modifiers.alt => {
+                    Binding::new(egui::Key::V, egui::Modifiers::COMMAND) == *binding
+                }
+                _ => false,
+            };
             consumed |= matches;
             !matches
         });
@@ -107,6 +128,7 @@ fn default_binding(action: Action) -> Option<Binding> {
     use egui::{Key as K, Modifiers as M};
     let (key, modifiers) = match action {
         Action::Save => (K::S, M::COMMAND),
+        Action::Print => (K::P, M::COMMAND),
         Action::ImportFile => (K::O, M::COMMAND),
         Action::Undo => (K::Z, M::COMMAND),
         Action::Redo => (K::Z, M::COMMAND | M::SHIFT),
@@ -132,6 +154,72 @@ fn default_binding(action: Action) -> Option<Binding> {
         _ => return None,
     };
     Some(Binding::new(key, modifiers))
+}
+fn desktop_binding(action: Action) -> Option<Binding> {
+    use egui::{Key as K, Modifiers as M};
+    let c = M::COMMAND;
+    let cs = c | M::SHIFT;
+    let ca = c | M::ALT;
+    let alt = M::ALT;
+    let (key, mods) = match action {
+        Action::Save => (K::S, cs),
+        Action::ImportFile => (K::I, cs),
+        Action::Redo => (K::Y, c),
+        Action::CopyStyle => (K::C, alt | M::SHIFT),
+        Action::PasteStyle => (K::V, alt | M::SHIFT),
+        Action::MatchStyle => (K::V, alt),
+        Action::Deselect => (K::D, cs),
+        Action::KeyboardMappings => (K::K, alt),
+        Action::NextBackground => (K::ArrowRight, alt),
+        Action::PreviousBackground => (K::ArrowLeft, alt),
+        Action::ClearGroup => (K::F1, M::NONE),
+        Action::Clear(Layer::Slide) => (K::F2, M::NONE),
+        Action::Clear(Layer::Media) => (K::F3, M::NONE),
+        Action::Clear(Layer::Props) => (K::F4, M::NONE),
+        Action::ClearAudio => (K::F5, M::NONE),
+        Action::Clear(Layer::Messages) => (K::F6, M::NONE),
+        Action::Clear(Layer::Announcements) => (K::F7, M::NONE),
+        Action::ShowLive => (K::L, c),
+        Action::ShowAnnouncement => (K::L, cs),
+        Action::Reveal => (K::L, ca),
+        Action::StageOnly => (K::Num0, c),
+        Action::Audience => (K::Num1, c),
+        Action::Stage => (K::Num2, c),
+        Action::Looks => (K::Num1, cs),
+        Action::StageEditor => (K::Num4, c),
+        Action::Screens => (K::Num1, ca),
+        Action::Show => (K::S, c),
+        Action::Edit => (K::E, c),
+        Action::Reflow => (K::R, c),
+        Action::Bible => (K::B, ca | M::SHIFT),
+        Action::AudioPanel => (K::A, cs),
+        Action::StagePanel => (K::S, alt),
+        Action::TimerPanel => (K::C, cs),
+        Action::MessagePanel => (K::M, c),
+        Action::PropPanel => (K::P, cs),
+        Action::MacroPanel => (K::M, cs),
+        Action::Timecode => (K::T, cs),
+        Action::Planning => (K::P, ca),
+        Action::MediaBin => (K::V, cs),
+        Action::Calendar => (K::C, ca),
+        Action::CuePalette => (K::A, alt),
+        Action::ContentBrowser => (K::R, cs),
+        Action::FindPointer => (K::M, alt),
+        Action::Shortcuts => (K::F1, M::SHIFT),
+        _ => return default_binding(action),
+    };
+    Some(Binding::new(key, mods))
+}
+
+fn binding_for(doc: &Document, action: Action, desktop: bool) -> Option<Binding> {
+    if desktop {
+        doc.bindings
+            .get(&action_id(action))
+            .cloned()
+            .unwrap_or_else(|| desktop_binding(action))
+    } else {
+        effective(doc, action)
+    }
 }
 fn actions() -> Vec<(String, Action)> {
     let mut seen = BTreeSet::new();
@@ -177,7 +265,11 @@ fn reserved(binding: &Binding) -> bool {
                 )
             )
 }
+#[cfg(test)]
 fn validate(document: &Document) -> Result<(), String> {
+    validate_mode(document, false)
+}
+fn validate_mode(document: &Document, desktop: bool) -> Result<(), String> {
     if document.version != FORMAT_VERSION {
         return Err("Unsupported keyboard mapping version".into());
     }
@@ -193,13 +285,33 @@ fn validate(document: &Document) -> Result<(), String> {
             if egui::Key::from_name(&binding.key).is_none() {
                 return Err(format!("Unknown key: {}", binding.key));
             }
-            if reserved(binding) {
+            let conflict = if desktop {
+                let k = egui::Key::from_name(&binding.key);
+                k == Some(egui::Key::F10)
+                    || binding.command && binding.shift && !binding.alt && k == Some(egui::Key::K)
+                    || binding.alt
+                        && !binding.command
+                        && !binding.shift
+                        && matches!(
+                            k,
+                            Some(
+                                egui::Key::F
+                                    | egui::Key::E
+                                    | egui::Key::P
+                                    | egui::Key::W
+                                    | egui::Key::H
+                            )
+                        )
+            } else {
+                reserved(binding)
+            };
+            if conflict {
                 return Err(format!("Reserved menu shortcut: {}", binding.label()));
             }
         }
     }
     for (_, action) in actions() {
-        if let Some(binding) = effective(document, action)
+        if let Some(binding) = binding_for(document, action, desktop)
             && let Some(other) = assignments.insert(binding.label(), action_id(action))
         {
             return Err(format!(
@@ -212,13 +324,21 @@ fn validate(document: &Document) -> Result<(), String> {
     Ok(())
 }
 impl State {
+    #[cfg(test)]
     fn load(path: PathBuf) -> Self {
+        Self::load_mode(path, false)
+    }
+    fn load_mode(path: PathBuf, desktop: bool) -> Self {
         let mut state = Self {
             path,
             committed: Document::default(),
             draft: Document::default(),
             open: false,
             query: String::new(),
+            filter: 2,
+            group_capture: None,
+            group_draft: vec![],
+            group_base: vec![],
             capture: None,
             error: None,
             protected_original: None,
@@ -238,7 +358,7 @@ impl State {
                     serde_json::from_slice::<Document>(&bytes)
                         .map_err(|error| error.to_string())
                         .and_then(|document| {
-                            validate(&document)?;
+                            validate_mode(&document, desktop)?;
                             Ok(document)
                         })
                 };
@@ -259,7 +379,10 @@ impl State {
         state
     }
     fn save(&mut self) -> Result<(), String> {
-        validate(&self.draft)?;
+        self.save_mode(false)
+    }
+    fn save_mode(&mut self, desktop: bool) -> Result<(), String> {
+        validate_mode(&self.draft, desktop)?;
         if let Some(original) = &self.protected_original {
             let backup = self
                 .path
@@ -287,15 +410,24 @@ impl App {
         {
             return state;
         }
-        let state = State::load(path);
+        let state = State::load_mode(path, self.ui_state.desktop_layout);
         ctx.data_mut(|data| {
             data.insert_temp(egui::Id::new(STATE), state.clone());
         });
         state
     }
     pub(crate) fn open_keyboard_mapping_editor(&mut self, ctx: &egui::Context) {
+        self.ui_state.activate_tool = Some("keyboard");
         let mut state = self.keymap_state(ctx);
+        if state.open {
+            // Reopening an existing window must not replace its unsaved bindings.
+            return;
+        }
         state.open = true;
+        state.group_draft = self.workspace.settings.groups.clone();
+        state.group_base = state.group_draft.clone();
+        state.group_capture = None;
+        state.query.clear();
         state.draft = state.committed.clone();
         state.capture = None;
         state.error = None;
@@ -303,6 +435,12 @@ impl App {
         ctx.data_mut(|data| {
             data.insert_temp(egui::Id::new(STATE), state);
         });
+    }
+    pub(crate) fn open_group_keyboard_mapping_editor(&mut self, ctx: &egui::Context) {
+        self.open_keyboard_mapping_editor(ctx);
+        let mut state = self.keymap_state(ctx);
+        state.filter = 2;
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(STATE), state));
     }
     pub(crate) fn operator_menu_dialog_open(&self, ctx: &egui::Context) -> bool {
         self.keymap_state(ctx).open
@@ -316,6 +454,44 @@ impl App {
     }
     pub(super) fn capture_keymap_shortcut(&mut self, ctx: &egui::Context) -> bool {
         let mut state = self.keymap_state(ctx);
+        if let Some(index) = state.group_capture {
+            if let Some((key, mods)) = ctx.input(|i| {
+                i.events.iter().find_map(|e| {
+                    if let egui::Event::Key {
+                        key,
+                        modifiers,
+                        pressed: true,
+                        ..
+                    } = e
+                    {
+                        Some((*key, *modifiers))
+                    } else {
+                        None
+                    }
+                })
+            }) {
+                ctx.input_mut(|i| i.consume_key(mods, key));
+                if key == egui::Key::Escape {
+                    state.group_capture = None;
+                } else if mods.is_none() && key.name().len() == 1 {
+                    if let Some(g) = state.group_draft.get_mut(index) {
+                        g.key = key.name().to_owned();
+                    }
+                    state.error = None;
+                    state.group_capture = None;
+                } else {
+                    state.error = Some(
+                        self.tr(
+                            "Use a single letter or digit",
+                            "Нажмите одну букву или цифру",
+                        )
+                        .into(),
+                    );
+                }
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new(STATE), state));
+            }
+            return true;
+        }
         let Some(action) = state.capture else {
             return false;
         };
@@ -342,7 +518,7 @@ impl App {
                 let binding = Binding::new(key, modifiers);
                 let mut candidate = state.draft.clone();
                 candidate.bindings.insert(action_id(action), Some(binding));
-                match validate(&candidate) {
+                match validate_mode(&candidate, self.ui_state.desktop_layout) {
                     Ok(()) => {
                         state.draft = candidate;
                         state.capture = None;
@@ -358,12 +534,140 @@ impl App {
         true
     }
     pub(super) fn handle_mapped_shortcuts(&mut self, ctx: &egui::Context) {
-        let state = self.keymap_state(ctx);
-        if state.open || self.ui_state.application_menu_open || egui::Popup::is_any_open(ctx) {
+        if crate::editor::shapes::active(ctx) {
+            if self.show_stage_editor || self.mode == Mode::Edit {
+                // Escape, Enter, Delete and undo belong to the draft path.
+                return;
+            }
+            crate::editor::shapes::cancel(ctx);
+        }
+        if !ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key { pressed: true, .. }
+                        | egui::Event::Copy
+                        | egui::Event::Cut
+                        | egui::Event::Paste(_)
+                )
+            })
+        }) {
             return;
         }
+        let state = self.keymap_state(ctx);
+        if state.open
+            || self.ui_state.application_menu_open
+            || egui::Popup::is_any_open(ctx)
+            || self.ui_state.show_control == ShowControl::Macros
+                && self.ui_state.macro_bin.menu_open()
+            || self.ui_state.show_control == ShowControl::Props
+                && self.ui_state.props_bin.menu_open()
+        {
+            return;
+        }
+        if self.ui_state.desktop_layout
+            && (self.ui_state.search_open
+                || self.show_theme_picker
+                || self.ui_state.text_tools_open)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.ui_state.search_open = false;
+            self.ui_state.search_query.clear();
+            self.ui_state.search_index = 0;
+            self.show_theme_picker = false;
+            self.ui_state.text_tools_open = false;
+            ctx.memory_mut(|m| m.stop_text_input());
+            return;
+        }
+        if self.ui_state.escape_from_field
+            || self.ui_state.views.print.open
+            || self.ui_state.views.help.is_some()
+        {
+            let escape =
+                ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            if escape {
+                if !self.ui_state.escape_from_field {
+                    if self.ui_state.views.print.open {
+                        self.ui_state.views.print.open = false;
+                    } else {
+                        self.ui_state.views.help = None;
+                    }
+                }
+                return;
+            }
+        }
         let wants_text = ctx.egui_wants_keyboard_input();
-        let dialog = self.operator_dialog_open() || self.operator_menu_dialog_open(ctx);
+        let other_dialog = self.other_operator_dialog_open() || self.operator_menu_dialog_open(ctx);
+        let dialog = self.show_stage_editor || other_dialog;
+        if self.show_stage_editor && !other_dialog && !self.features.profile_pending {
+            for action in [
+                Action::Save,
+                Action::Undo,
+                Action::Redo,
+                Action::Duplicate,
+                Action::Delete,
+                Action::Copy,
+                Action::Cut,
+                Action::Paste,
+                Action::Deselect,
+            ] {
+                if (!wants_text || action == Action::Save)
+                    && binding_for(&state.committed, action, self.ui_state.desktop_layout)
+                        .is_some_and(|binding| consume_binding(ctx, &binding))
+                {
+                    self.execute_menu_action(ctx, action);
+                    return;
+                }
+            }
+            if !wants_text && self.stage_nudge(ctx) {
+                return;
+            }
+        }
+        if self.ui_state.desktop_layout && !wants_text && !dialog && self.control_shortcut(ctx) {
+            return;
+        }
+        if self.ui_state.desktop_layout
+            && !dialog
+            && (self.show_bible || self.mode == Mode::Reflow)
+            && binding_for(&state.committed, Action::Show, true)
+                .is_some_and(|binding| consume_binding(ctx, &binding))
+        {
+            self.switch_main_mode(ctx, Mode::Show);
+            return;
+        }
+        if self.ui_state.desktop_layout && !wants_text && !dialog {
+            for (binding, action) in [
+                (
+                    Binding::new(egui::Key::O, egui::Modifiers::COMMAND),
+                    Action::ImportFile,
+                ),
+                (
+                    Binding::new(
+                        egui::Key::Z,
+                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    ),
+                    Action::Redo,
+                ),
+                (
+                    Binding::new(egui::Key::Escape, egui::Modifiers::NONE),
+                    Action::Clear(Layer::Slide),
+                ),
+            ] {
+                if (action != Action::Clear(Layer::Slide)
+                    || self.mode == Mode::Show && !self.show_bible)
+                    && !state.committed.bindings.contains_key(&action_id(action))
+                    && !state
+                        .committed
+                        .bindings
+                        .values()
+                        .any(|b| b.as_ref() == Some(&binding))
+                    && consume_binding(ctx, &binding)
+                {
+                    self.execute_menu_action(ctx, action);
+                    return;
+                }
+            }
+        }
         for (_, action) in actions() {
             let global = matches!(
                 action,
@@ -373,7 +677,7 @@ impl App {
                     | Action::Quit
                     | Action::Shortcuts
             );
-            let binding = effective(&state.committed, action);
+            let binding = binding_for(&state.committed, action, self.ui_state.desktop_layout);
             let modified_global = global
                 && binding.as_ref().is_some_and(|binding| {
                     binding.command
@@ -387,7 +691,7 @@ impl App {
             if matches!(
                 action,
                 Action::Next | Action::Previous | Action::Clear(Layer::Slide)
-            ) && self.mode != Mode::Show
+            ) && (self.mode != Mode::Show || self.show_bible)
             {
                 continue;
             }
@@ -399,18 +703,116 @@ impl App {
                 return;
             }
         }
+        if !wants_text
+            && !dialog
+            && self.mode == Mode::Show
+            && !self.show_bible
+            && self.client.connected()
+            && let Some(key) = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        modifiers,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    } if modifiers.is_none() => Some(*key),
+                    _ => None,
+                })
+            })
+            && let Some(p) = self.selected()
+        {
+            let order = self.play_order();
+            let group_key = key.name();
+            if let Some(position) = order.iter().position(|&i| {
+                !p.slides[i].behavior.disabled
+                    && p.slides[i]
+                        .behavior
+                        .hot_key
+                        .is_some_and(|k| k.to_string().eq_ignore_ascii_case(group_key))
+            }) {
+                self.take_order_position(position);
+                return;
+            }
+            let candidates: Vec<_> = order
+                .iter()
+                .enumerate()
+                .filter(|(pos, index)| {
+                    let name = &p.slides[**index].group;
+                    !p.slides[**index].behavior.disabled
+                        && (*pos == 0
+                            || p.slides[order[*pos - 1]].group != *name
+                            || p.slides[order[*pos - 1]].behavior.disabled)
+                        && self
+                            .workspace
+                            .settings
+                            .group(name)
+                            .is_some_and(|group| group.key.eq_ignore_ascii_case(group_key))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if let Some(first) = candidates.first() {
+                let position = self
+                    .features
+                    .playback_selection
+                    .as_ref()
+                    .filter(|(id, _)| id == &p.id)
+                    .and_then(|(_, pos)| candidates.iter().find(|&&i| i > *pos))
+                    .unwrap_or(first);
+                ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
+                self.take_order_position(*position);
+                return;
+            }
+        }
         // Keep the standard second Next key while that command retains its default binding.
         if !wants_text
             && !dialog
             && self.mode == Mode::Show
-            && effective(&state.committed, Action::Next)
+            && !self.show_bible
+            && binding_for(&state.committed, Action::Next, self.ui_state.desktop_layout)
                 == Some(Binding::new(egui::Key::ArrowRight, egui::Modifiers::NONE))
             && !actions().into_iter().any(|(_, action)| {
-                effective(&state.committed, action)
+                binding_for(&state.committed, action, self.ui_state.desktop_layout)
                     == Some(Binding::new(egui::Key::Space, egui::Modifiers::NONE))
             })
             && consume_binding(ctx, &Binding::new(egui::Key::Space, egui::Modifiers::NONE))
         {
+            if self.workspace.settings.alt_pause
+                && let Some(id) = self.ui_state.transport_focus.as_deref()
+            {
+                use presenter_media::transport::{Channel, TransportAction};
+                let connection = self.client.snapshot();
+                if self.ui_state.transport == Channel::Background
+                    && connection.state.cue_paused
+                    && connection
+                        .asset(Channel::Background)
+                        .is_some_and(|m| m.id == id)
+                {
+                    if !ctx.input(|i| {
+                        i.raw.events.iter().any(|e| {
+                            matches!(
+                                e,
+                                egui::Event::Key {
+                                    key: egui::Key::Space,
+                                    repeat: true,
+                                    ..
+                                }
+                            )
+                        })
+                    }) {
+                        self.media_transport_action(
+                            Some(id),
+                            if connection.media_transport.playing {
+                                TransportAction::Pause
+                            } else {
+                                TransportAction::Play
+                            },
+                        );
+                    }
+                    return;
+                }
+                self.ui_state.transport_focus = None;
+            }
             self.execute_menu_action(ctx, Action::Next);
         }
     }
@@ -421,7 +823,21 @@ impl App {
         fallback: &str,
     ) -> String {
         let state = self.keymap_state(ctx);
-        if let Some(binding) = effective(&state.committed, action) {
+        if let Some(binding) = binding_for(&state.committed, action, self.ui_state.desktop_layout) {
+            if self.ui_state.desktop_layout
+                && !state.committed.bindings.contains_key(&action_id(action))
+                && !fallback.is_empty()
+                && matches!(
+                    action,
+                    Action::Looks
+                        | Action::Next
+                        | Action::Previous
+                        | Action::NextBackground
+                        | Action::PreviousBackground
+                )
+            {
+                return platform_shortcut(fallback);
+            }
             binding.label()
         } else if state.committed.bindings.contains_key(&action_id(action)) {
             String::new()
@@ -432,6 +848,7 @@ impl App {
     pub(crate) fn keyboard_shortcuts_reference(&mut self, ui: &mut egui::Ui) {
         let state = self.keymap_state(ui.ctx());
         let russian = self.workspace.language == "ru";
+        let desktop = self.ui_state.desktop_layout;
         let localized = command_matches("", russian)
             .into_iter()
             .filter_map(|(path, item)| {
@@ -451,7 +868,8 @@ impl App {
                     .max_col_width(310.)
                     .show(ui, |ui| {
                         for (_, action) in actions() {
-                            let Some(binding) = effective(&state.committed, action) else {
+                            let Some(binding) = binding_for(&state.committed, action, desktop)
+                            else {
                                 continue;
                             };
                             ui.strong(binding.label());
@@ -466,10 +884,10 @@ impl App {
                             );
                             ui.end_row();
                         }
-                        if effective(&state.committed, Action::Next)
+                        if binding_for(&state.committed, Action::Next, desktop)
                             == Some(Binding::new(egui::Key::ArrowRight, egui::Modifiers::NONE))
                             && !actions().into_iter().any(|(_, action)| {
-                                effective(&state.committed, action)
+                                binding_for(&state.committed, action, desktop)
                                     == Some(Binding::new(egui::Key::Space, egui::Modifiers::NONE))
                             })
                         {
@@ -484,12 +902,28 @@ impl App {
         for (key, en, ru) in [
             ("F10", "Application menu", "Меню приложения"),
             (
-                "Alt+F/E/P/S/V/W/H",
-                "Open File / Edit / Presentation / Screens / View / Window / Help",
-                "Открыть Файл / Правка / Презентация / Экраны / Вид / Окно / Справка",
+                if desktop {
+                    "Alt+F/E/P/W/H"
+                } else {
+                    "Alt+F/E/P/S/V/W/H"
+                },
+                if desktop {
+                    "Open File / Edit / Presentation / Window / Help"
+                } else {
+                    "Open File / Edit / Presentation / Screens / View / Window / Help"
+                },
+                if desktop {
+                    "Открыть Файл / Правка / Презентация / Окно / Справка"
+                } else {
+                    "Открыть Файл / Правка / Презентация / Экраны / Вид / Окно / Справка"
+                },
             ),
             (
-                "Ctrl+Shift+P",
+                if desktop {
+                    "Ctrl+Shift+K"
+                } else {
+                    "Ctrl+Shift+P"
+                },
                 "Find and run a command",
                 "Найти и выполнить команду",
             ),
@@ -512,6 +946,29 @@ impl App {
     pub(super) fn keyboard_mapping_dialog(&mut self, ctx: &egui::Context) {
         let mut state = self.keymap_state(ctx);
         if !state.open {
+            return;
+        }
+        if self.ui_state.desktop_layout {
+            if self.use_tool_viewports(ctx) {
+                if !self.tool_window(
+                    ctx,
+                    "keyboard",
+                    self.tr("Key Mappings", "Назначения клавиш"),
+                    [877., 538.],
+                    Self::keyboard_mapping_dialog,
+                ) {
+                    state.open = false;
+                    state.capture = None;
+                    state.group_capture = None;
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(STATE), state));
+                }
+                return;
+            }
+            if ctx.viewport_id() != egui::ViewportId::ROOT {
+                self.capture_keymap_shortcut(ctx);
+                state = self.keymap_state(ctx);
+            }
+            self.desktop_keymap(ctx, state);
             return;
         }
         let mut open = true;
@@ -558,6 +1015,341 @@ impl App {
             data.insert_temp(egui::Id::new(STATE), state);
         });
     }
+}
+
+impl App {
+    fn desktop_keymap(&mut self, ctx: &egui::Context, mut state: State) {
+        let ru = self.workspace.language == "ru";
+        let tr = |e, r| if ru { r } else { e };
+        let mut open = true;
+        let mut cancel = false;
+        let mut apply = false;
+        let width = (ctx.content_rect().width() - 38.).clamp(550., 835.);
+        let height = (ctx.content_rect().height() - 131.).clamp(228., 412.);
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            && !egui::Popup::is_any_open(ctx)
+        {
+            open = false;
+        }
+        let pending = state.draft.bindings != state.committed.bindings
+            || state.group_draft != state.group_base;
+        let mut counts = BTreeMap::new();
+        for group in &state.group_draft {
+            if !group.key.is_empty() {
+                *counts.entry(group.key.to_uppercase()).or_insert(0usize) += 1;
+            }
+        }
+        let mut menu = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (path, entry) in command_matches("", ru) {
+            if let Content::Action(action) = entry.content
+                && seen.insert(action_id(action))
+            {
+                let key = binding_for(&state.draft, action, true)
+                    .map(|b| b.label())
+                    .unwrap_or_default();
+                if !key.is_empty() {
+                    *counts.entry(key.to_uppercase()).or_insert(0usize) += 1;
+                }
+                menu.push((action, path, key));
+            }
+        }
+        let active = state.capture.is_some() || state.group_capture.is_some();
+        egui::Window::new(tr("Key Mappings", "Назначения клавиш"))
+            .id("keyboard-mappings-editor".into())
+            .open(&mut open)
+            .default_pos(
+                ctx.content_rect().center() - Vec2::new((width + 40.) / 2., (height + 125.) / 2.),
+            )
+            .resizable(false)
+            .collapsible(false)
+            .frame(
+                egui::Frame::window(&ctx.global_style())
+                    .inner_margin(18)
+                    .fill(Color32::from_gray(68)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing = Vec2::new(3., 7.);
+                ui.horizontal(|ui| {
+                    ui.menu_button(Icon::Settings.text(16.), |ui| {
+                        if ui
+                            .button(tr("Reset Menu Shortcuts", "Восстановить назначения меню"))
+                            .clicked()
+                        {
+                            state.draft.bindings.clear();
+                            ui.close();
+                        }
+                        if ui
+                            .button(tr("Reset Group Shortcuts", "Восстановить назначения групп"))
+                            .clicked()
+                        {
+                            let defaults = StudioSettings::default();
+                            for g in &mut state.group_draft {
+                                g.key = defaults
+                                    .group(&g.name)
+                                    .map(|g| g.key.clone())
+                                    .unwrap_or_default();
+                            }
+                            ui.close();
+                        }
+                    });
+                    for (i, label) in [
+                        tr("All", "Все"),
+                        tr("Menu", "Меню"),
+                        tr("Show", "Показать"),
+                        tr("Unassigned", "Не задано"),
+                        tr("Custom", "Пользовательская"),
+                        tr("Conflicts", "Конфликты"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if ui
+                            .add(
+                                egui::Button::new(label)
+                                    .selected(state.filter == i)
+                                    .corner_radius(1.)
+                                    .min_size(Vec2::new(48., 22.)),
+                            )
+                            .clicked()
+                        {
+                            state.filter = i;
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.query)
+                                .hint_text(tr("Filter", "Фильтр"))
+                                .desired_width(190_f32.min(ui.available_width())),
+                        );
+                    });
+                });
+                if let Some(err) = &state.load_error {
+                    ui.colored_label(Color32::LIGHT_RED, err);
+                }
+                if let Some(err) = &state.error {
+                    ui.colored_label(Color32::LIGHT_RED, err);
+                }
+                let query = state.query.trim().to_lowercase();
+                let filter = state.filter;
+                let accept = |title: &str, key: &str, custom: bool, group: bool| {
+                    (query.is_empty()
+                        || title.to_lowercase().contains(&query)
+                        || key.to_lowercase().contains(&query))
+                        && match filter {
+                            1 => !group,
+                            2 => group,
+                            3 => key.is_empty(),
+                            4 => custom,
+                            5 => counts.get(&key.to_uppercase()).copied().unwrap_or(0) > 1,
+                            _ => true,
+                        }
+                };
+                let defaults = StudioSettings::default();
+                egui::Frame::new()
+                    .inner_margin(2)
+                    .fill(Color32::from_gray(35))
+                    .stroke(Stroke::new(1., MUTED))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 6.);
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        ui.horizontal(|ui| {
+                            ui.add_sized(
+                                [width - 232., 26.],
+                                egui::Label::new(tr("Command", "Команда")),
+                            );
+                            ui.add_sized([182., 26.], egui::Label::new(tr("Key", "Клавиша")));
+                        });
+                        ui.separator();
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(width - 6., height - 28.),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("map-items")
+                                    .auto_shrink([false, false])
+                                    .max_height(height - 28.)
+                                    .show(ui, |ui| {
+                                        ui.set_min_height(height - 28.);
+                                        let mut groups = false;
+                                        for (i, g) in state.group_draft.iter_mut().enumerate() {
+                                            let stdkey = defaults
+                                                .group(&g.name)
+                                                .map_or("", |v| v.key.as_str());
+                                            if !accept(&g.name, &g.key, g.key != stdkey, true) {
+                                                continue;
+                                            }
+                                            if !groups {
+                                                ui.strong(tr("⌄ Groups", "⌄ Группы"));
+                                                groups = true;
+                                            }
+                                            let label = if state.group_capture == Some(i) {
+                                                tr("Press key…", "Нажмите клавишу…")
+                                            } else {
+                                                g.key.as_str()
+                                            };
+                                            let (assign, remove) = map_row(ui, &g.name, label);
+                                            if assign {
+                                                state.capture = None;
+                                                state.group_capture = Some(i);
+                                                state.error = None;
+                                            }
+                                            if remove {
+                                                g.key.clear();
+                                            }
+                                        }
+                                        let mut first = true;
+                                        for (action, title, key) in &menu {
+                                            if !accept(
+                                                title,
+                                                key,
+                                                state
+                                                    .draft
+                                                    .bindings
+                                                    .contains_key(&action_id(*action)),
+                                                false,
+                                            ) {
+                                                continue;
+                                            }
+                                            if first {
+                                                ui.strong(tr("⌄ Menu", "⌄ Меню"));
+                                                first = false;
+                                            }
+                                            let label = if state.capture == Some(*action) {
+                                                tr("Press keys…", "Нажмите клавиши…")
+                                            } else {
+                                                key.as_str()
+                                            };
+                                            let (assign, remove) = map_row(ui, title, label);
+                                            if assign {
+                                                state.capture = Some(*action);
+                                                state.group_capture = None;
+                                                state.error = None;
+                                            }
+                                            if remove {
+                                                state
+                                                    .draft
+                                                    .bindings
+                                                    .insert(action_id(*action), None);
+                                                state.error = None;
+                                            }
+                                        }
+                                        if first && !groups {
+                                            ui.weak(tr(
+                                                "No matching commands",
+                                                "Нет подходящих команд",
+                                            ));
+                                        }
+                                    });
+                            },
+                        );
+                    });
+                if state.protected_original.is_some() {
+                    ui.horizontal(|ui| {
+                        if active {
+                            ui.label(tr("Esc cancels assignment", "Esc отменяет назначение"));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            apply = ui
+                                .add_enabled(
+                                    !active,
+                                    egui::Button::new(if state.protected_original.is_some() {
+                                        tr("Apply and back up", "Применить и сохранить копию")
+                                    } else {
+                                        tr("Apply", "Применить")
+                                    }),
+                                )
+                                .clicked();
+                            cancel = ui.button(tr("Cancel", "Отмена")).clicked();
+                        });
+                    });
+                }
+            });
+        if apply
+            || (pending
+                && !active
+                && state.protected_original.is_none()
+                && state.load_error.is_none()
+                && state.error.is_none())
+        {
+            let mut candidate = self.workspace.clone();
+            candidate.settings.groups = state.group_draft.clone();
+            let result = if self.workspace.settings.groups != state.group_base {
+                Err(tr(
+                    "Group list changed. Reopen key mappings.",
+                    "Список групп изменился. Откройте назначения заново.",
+                )
+                .into())
+            } else {
+                candidate.validate().and_then(|_| state.save_mode(true))
+            };
+            match result {
+                Ok(()) => {
+                    if self.workspace.settings.groups != state.group_draft {
+                        self.checkpoint();
+                        self.workspace = candidate;
+                    }
+                    state.group_base = state.group_draft.clone();
+                    state.error = None;
+                    self.notify(
+                        tr("Key mappings saved", "Назначения сохранены").into(),
+                        false,
+                    );
+                }
+                Err(e) => state.error = Some(e),
+            }
+        }
+        state.open = open && !cancel;
+        if !state.open {
+            state.capture = None;
+            state.group_capture = None;
+            state.group_base.clear();
+            state.group_draft.clear();
+        }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(STATE), state));
+    }
+}
+fn map_row(ui: &mut egui::Ui, title: &str, key: &str) -> (bool, bool) {
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.), Sense::click());
+    if r.hovered() {
+        ui.painter().rect_filled(rect, 0., Color32::from_gray(65));
+    }
+    let x = rect.right() - 118.;
+    let left = egui::Rect::from_min_max(rect.min, egui::pos2(x - 86., rect.max.y));
+    let font = egui::FontId::proportional(12.);
+    ui.painter()
+        .with_clip_rect(left.intersect(ui.clip_rect()))
+        .text(
+            left.left_center() + Vec2::new(28., 0.),
+            egui::Align2::LEFT_CENTER,
+            title,
+            font.clone(),
+            Color32::WHITE,
+        );
+    ui.painter().text(
+        egui::pos2(x, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        if key.is_empty() { "—" } else { key },
+        font,
+        Color32::WHITE,
+    );
+    let delete = r.hovered()
+        && !key.is_empty()
+        && ui
+            .interact(
+                egui::Rect::from_center_size(
+                    rect.right_center() - Vec2::new(14., 0.),
+                    Vec2::splat(21.),
+                ),
+                r.id.with("delete"),
+                Sense::click(),
+            )
+            .clicked();
+    if r.hovered() && !key.is_empty() {
+        Icon::Clear.paint(ui, rect.right_center() - Vec2::new(14., 0.), 14., MUTED);
+    }
+    (r.clicked() && !delete, delete)
 }
 
 #[cfg(test)]
@@ -640,6 +1432,79 @@ mod tests {
             },
         );
         output.textures_delta.clear();
+    }
+    #[test]
+    fn desktop_shortcuts_respect_panels_fields_and_the_clipboard() {
+        use egui::{Key as K, Modifiers as M};
+        validate_mode(&Document::default(), true).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::open(&ctx, dir.path().into(), 0, true, None, false, false);
+        app.ui_state.desktop_layout = true;
+        let old = app.workspace.presentations.clone();
+        for (k, m, panel) in [
+            (K::S, M::ALT, ShowControl::Stage),
+            (K::C, M::COMMAND | M::SHIFT, ShowControl::Timers),
+            (K::M, M::COMMAND, ShowControl::Messages),
+            (K::P, M::COMMAND | M::SHIFT, ShowControl::Props),
+            (K::M, M::COMMAND | M::SHIFT, ShowControl::Macros),
+            (K::A, M::COMMAND | M::SHIFT, ShowControl::Audio),
+        ] {
+            frame(&mut app, &ctx, vec![key_event(k, m)], false);
+            assert!(app.ui_state.show_control == panel, "shortcut {k:?}");
+            assert!(!app.ui_state.application_menu_open);
+        }
+        let initial = app.ui_state.media_visible;
+        frame(
+            &mut app,
+            &ctx,
+            vec![key_event(K::V, M::COMMAND | M::SHIFT)],
+            false,
+        );
+        assert_ne!(app.ui_state.media_visible, initial);
+        frame(&mut app, &ctx, vec![key_event(K::M, M::ALT)], false);
+        assert!(app.ui_state.views.pointer.is_some());
+        frame(&mut app, &ctx, vec![key_event(K::A, M::ALT)], false);
+        assert!(app.ui_state.views.actions);
+        frame(
+            &mut app,
+            &ctx,
+            vec![key_event(K::T, M::COMMAND | M::SHIFT)],
+            false,
+        );
+        assert!(app.ui_state.views.timecode);
+        app.ui_state.views.timecode = false;
+        frame(&mut app, &ctx, vec![], true);
+        frame(
+            &mut app,
+            &ctx,
+            vec![key_event(K::M, M::COMMAND), key_event(K::N, M::COMMAND)],
+            true,
+        );
+        assert!(app.ui_state.show_control == ShowControl::Audio);
+        assert!(app.ui_state.new_document.is_none());
+        assert_eq!(app.workspace.presentations, old);
+    }
+    #[test]
+    fn native_clipboard_events_apply_only_once_and_do_not_leak_from_text_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::open(&ctx, dir.path().into(), 0, true, None, false, false);
+        let count = app.selected().unwrap().slides.len();
+        frame(&mut app, &ctx, vec![egui::Event::Copy], false);
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                key_event(egui::Key::V, egui::Modifiers::COMMAND),
+                egui::Event::Paste("test".into()),
+            ],
+            false,
+        );
+        assert_eq!(app.selected().unwrap().slides.len(), count + 1);
+        frame(&mut app, &ctx, vec![], true);
+        frame(&mut app, &ctx, vec![egui::Event::Cut], true);
+        assert_eq!(app.selected().unwrap().slides.len(), count + 1);
     }
     #[test]
     fn remapped_shortcuts_replace_defaults_and_never_type_trigger_an_unmodified_global_action() {
@@ -803,6 +1668,9 @@ mod tests {
             )],
             false,
         );
+        app.ui_state.activate_tool = None;
+        app.open_keyboard_mapping_editor(&context);
+        assert_eq!(app.ui_state.activate_tool, Some("keyboard"));
         let state = app.keymap_state(&context);
         assert!(state.error.is_none());
         assert!(state.capture.is_none());

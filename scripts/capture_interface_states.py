@@ -37,9 +37,56 @@ class Case:
 
 
 CASES = [
-    Case("menu-file-new-en-wide", "en", (1728, 951), menu="File/New"),
+    *[Case("desktop-"+name,"ru",(1908,1029),"blank",menu=path) for name,path in [
+      ("file","File"),("file-import","File/Import"),("file-export","File/Export"),
+      ("edit","Edit"),("copy","Edit/Copy"),("paste","Edit/Paste"),
+      ("presentation","Presentation"),("clear","Presentation/Clear Groups"),
+      ("screens","Screens"),("active","Screens/Active look"),("layouts","Screens/Stage screen"),
+      ("view","View"),("mode","View/Slide View"),("preview","View/Preview"),
+      ("window","Window"),("new-output","Window/New Windowed Output"),("help","Help")
+    ]],
+    *[Case("desktop-"+p,"ru",(1908,1029),p) for p in
+        ("new-presentation","new-playlist","new-library","search","keymap","clear-groups","looks",
+         "edit-shape","reflow","themes","bible","quick-text","copyright","patterns",
+         "capture","capture-rtmp","capture-resi","capture-preset","actions","timecode","calendar","stage","mask-editor","planning",
+         "messages","timers","macros","overlays","stage-panel")],
+    *[Case("desktop-"+p,"ru",(1906,1028),p)for p in ("easy","table","show","print","guide","training","feedback","status")],
+    *[Case("screen-"+p+"-ru","ru",(1908,1029),"screens-"+p) for p in ("color","corners","alpha")],
+    *[Case("prefs-"+p+"-"+lang,lang,(1908,1029),"settings-"+p) for lang in ("ru","en")
+        for p in ("general","updates","account","screens","audio","network","inputs","devices","media","import","integrations","groups","slide labels")],
+    Case("desktop-editor","ru",(1908,1029),"edit"),
+    Case("desktop-about","ru",(1908,1029),"about"),
+    Case("desktop-about-en","en",(1908,1029),"about"),
+    Case("desktop-window-en","en",(1908,1029),"blank",menu="Window/New Windowed Output"),
+    Case("desktop-help-en","en",(1908,1029),"blank",menu="Help"),
+    Case("desktop-view-en","en",(1908,1029),"blank",menu="View"),
+    Case("blank-ru", "ru", (1908, 1029), "blank"),
+    Case("blank-en", "en", (1908, 1029), "blank"),
+    Case("product-ru", "ru", (1908, 1029), "blank", menu="Ekkya Studio"),
+    Case("submenu-ru", "ru", (1908, 1029), "blank", menu="Ekkya Studio/Settings"),
+    Case("account-ru", "ru", (1908,1029), "settings-account"),
+    Case("general-ru", "ru", (1908,1029), "settings-general"),
+    Case("updates-ru", "ru", (1908,1029), "settings-updates"),
+    Case("update-result-ru", "ru", (1908,1029), "update"),
+    Case("screen-prefs-ru", "ru", (1908,1029), "settings-screens"),
+    Case("screen-config-ru", "ru", (1908,1029), "screens"),
+
+    Case("splash", "ru", (800, 500), "startup"),
+    Case("wizard-create-ru","ru",(706,518),"welcome"),
+    Case("wizard-created-ru","ru",(706,518),"created"),
+    Case("wizard-ready-ru","ru",(706,518),"ready"),
+    Case("wizard-create-en","en",(706,518),"welcome"),
+    Case("wizard-created-en","en",(706,518),"created"),
+    Case("wizard-ready-en","en",(706,518),"ready"),
+    Case("show-ru-wide", "ru", (1728, 951)),
+    Case("show-en-wide", "en", (1728, 951)),
+    Case("show-ru-small", "ru", (1280, 720)),
+    Case("search-ru-wide", "ru", (1728, 951), "search"),
+    Case("looks-en-wide", "en", (1728, 951), "looks"),
+    Case("arrangements-ru-small", "ru", (1280, 720), "arrangements"),
+    Case("menu-file-new-en-wide", "en", (1728, 951), menu="File"),
     Case("menu-file-import-ru-small", "ru", (1280, 720), menu="File/Import"),
-    Case("menu-presentation-clear-en-wide", "en", (1728, 951), menu="Presentation/Clear"),
+    Case("menu-presentation-clear-en-wide", "en", (1728, 951), menu="Presentation/Clear Groups"),
     Case("menu-view-slides-ru-small", "ru", (1280, 720), menu="View/Slide view"),
     Case("settings-en-wide", "en", (1728, 951), "settings"),
     Case("settings-ru-small", "ru", (1280, 720), "settings"),
@@ -158,6 +205,7 @@ def capture(case: Case, args: argparse.Namespace, output: Path) -> dict[str, Any
                "--language", case.language, "--view", case.view,
                "--window-size", f"{case.size[0]}x{case.size[1]}", "--ui-scale", "1",
                "--screenshot", str(screenshot), "--exit-after-capture"]
+    if case.size[0]==1908:command.append("--empty-workspace")
     if case.menu:
         command.extend(["--ui-menu", case.menu])
     if case.configuration and args.configuration:

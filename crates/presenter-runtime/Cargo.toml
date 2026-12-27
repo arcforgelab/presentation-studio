@@ -1,16 +1,19 @@
 [package]
 name = "presenter-runtime"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 rust-version.workspace = true
 
 [dependencies]
 presenter-core.workspace = true
+presenter-store.workspace = true
 presenter-automation = { path = "../presenter-automation" }
 presenter-render.workspace = true
 presenter-media = { path = "../presenter-media", default-features = false }
 eframe.workspace = true
 egui.workspace = true
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "x11"] }
+pollster = "1"
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
@@ -19,6 +22,9 @@ tempfile.workspace = true
 tiny_http = "0.12"
 chrono = "0.4"
 percent-encoding = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 ureq = { version = "3", default-features = false, features = ["json"] }

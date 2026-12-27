@@ -54,8 +54,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--offline", action="store_true", help="Require all dependency sources to exist in the Cargo cache")
+    parser.add_argument("--target", action="append", default=[], help="Include a Cargo target triple (repeat for Universal 2)")
     args = parser.parse_args()
     command = ["cargo", "metadata", "--locked", "--format-version", "1", "--all-features"]
+    for target in args.target:
+        command.extend(["--filter-platform", target])
     if args.offline:
         command.append("--offline")
     metadata = json.loads(subprocess.check_output(command, cwd=ROOT, text=True))

@@ -20,7 +20,7 @@ const MAX_ELEMENTS: usize = 4096;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileError {
-    #[error("Invalid ProPresenter configuration: {0}")]
+    #[error("Invalid workspace settings: {0}")]
     Invalid(String),
     #[error("Unsupported configuration file: {0}")]
     UnsupportedFile(String),
@@ -159,6 +159,9 @@ pub enum StageDataLink {
     },
     Clock,
     StageMessage,
+    VideoRemaining,
+    AudioRemaining,
+    CaptureStatus,
     Presentation,
     GroupName {
         source: u64,
@@ -387,31 +390,30 @@ impl NativeProfile {
     pub fn original_file(&self, file: ConfigurationFile) -> Option<&[u8]> {
         self.originals.get(&file).map(Vec::as_slice)
     }
-    /// Patch names and configured durations of existing countdowns. Live running
-    /// state/remaining time is deliberately not native configuration. Unspecified
-    /// timers, other timer kinds and unknown fields retain their original bytes.
+    /// Patch configuration only. Unspecified timers, unknown fields, original
+    /// period encodings and untouched fractional seconds keep their wire bytes.
+    /// The running value never becomes a preset. A type change is refused
+    /// because the previous kind can contain unprojected data.
     pub fn export_countdowns(&self, timers: &[ShowTimer]) -> Result<Vec<u8>> {
         let original = self
             .original_file(ConfigurationFile::Timers)
             .ok_or_else(|| ProfileError::UnsupportedFile("Timers original is missing".into()))?;
+        let existing = self.paused_timers();
         let mut ids = HashSet::new();
         for timer in timers {
             if !ids.insert(timer.id.as_str())
-                || !self.summary.timers.iter().any(|native| {
-                    native.id == timer.id
-                        && matches!(native.timer, NativeTimerKind::Countdown { .. })
-                })
+                || !existing
+                    .iter()
+                    .any(|v| v.id == timer.id && v.kind() == timer.kind())
             {
                 return Err(ProfileError::Invalid(
-                    "Countdown export requires unique existing countdown identities".into(),
+                    "Timer export requires unique existing identifiers and unchanged types".into(),
                 ));
             }
-            if timer.name.len() > 1024
-                || finite_nonnegative(timer.duration_seconds, "countdown duration").is_err()
-            {
-                return Err(ProfileError::Invalid(
-                    "Invalid countdown name or duration".into(),
-                ));
+            timer.validate_timer().map_err(ProfileError::Invalid)?;
+            finite_nonnegative(timer.duration_seconds, "timer duration")?;
+            if let Some(end) = timer.timing.end_seconds {
+                finite_nonnegative(end, "timer end")?;
             }
         }
         let mut root = Message::parse(original)?;
@@ -429,11 +431,53 @@ impl NativeProfile {
                 timer.set_text(2, &new.name);
             }
             let mut config = timer.child(10)?;
-            let mut countdown = config.child(1)?;
-            if countdown.double(1, 0.) != new.duration_seconds {
-                require_wire_kind(&countdown, 1, 1)?;
-                countdown.set_double(1, new.duration_seconds);
-                config.set_child(1, &countdown);
+            let Some(old) = existing.iter().find(|t| t.id == new.id) else {
+                continue;
+            };
+            let mut changed = false;
+            if new.timing.allow_overrun != old.timing.allow_overrun {
+                require_wire_kind(&config, 4, 0)?;
+                config.set_uint(4, u64::from(new.timing.allow_overrun));
+                changed = true;
+            }
+            let field = match new.kind() {
+                presenter_core::TimerKind::Countdown => 1,
+                presenter_core::TimerKind::Clock => 2,
+                presenter_core::TimerKind::Elapsed => 3,
+            };
+            let mut data = config.child(field)?;
+            let mut updated = false;
+            if let Some(m) = new.local_minute {
+                if Some(m) != old.local_minute || new.timing.local_second != old.timing.local_second
+                {
+                    let seconds = u32::from(m) * 60 + u32::from(new.timing.local_second);
+                    let full = data.uint(2) == 2;
+                    require_wire_kind(&data, 1, 1)?;
+                    data.set_double(1, f64::from(if full { seconds } else { seconds % 43200 }));
+                    if !full {
+                        require_wire_kind(&data, 2, 0)?;
+                        data.set_uint(2, u64::from(m >= 720));
+                    }
+                    updated = true;
+                }
+            } else if old.duration_seconds != new.duration_seconds {
+                require_wire_kind(&data, 1, 1)?;
+                data.set_double(1, new.duration_seconds);
+                updated = true;
+            }
+            if new.timing.end_seconds != old.timing.end_seconds {
+                if let Some(end) = new.timing.end_seconds {
+                    require_wire_kind(&data, 2, 1)?;
+                    data.set_double(2, end);
+                }
+                require_wire_kind(&data, 3, 0)?;
+                data.set_uint(3, u64::from(new.timing.end_seconds.is_some()));
+                updated = true;
+            }
+            if updated {
+                config.set_child(field, &data);
+            }
+            if updated || changed {
                 timer.set_child(10, &config);
             }
             root.replace_occurrence(3, index, timer.encode())?;
@@ -554,6 +598,12 @@ impl NativeProfile {
                     layers.extend(look.layers.clone());
                 }
                 Some(OutputConfig {
+                    routing: Default::default(),
+                    projection: None,
+                    mask: None,
+                    theme: None,
+                    look_transition_ms: 0,
+                    calibration: Default::default(),
                     id: s.id.clone(),
                     name: s.name.clone(),
                     role,
@@ -567,21 +617,45 @@ impl NativeProfile {
             .take(16)
             .collect()
     }
-    /// Runtime currently supports countdowns only. Other kinds remain available in the
-    /// summary and never become misleading countdowns; imported countdowns always pause.
+    /// Import the configured values without arming any live timer.
     pub fn paused_timers(&self) -> Vec<ShowTimer> {
         self.summary
             .timers
             .iter()
-            .filter_map(|t| match t.timer {
-                NativeTimerKind::Countdown { duration_seconds } => Some(ShowTimer {
-                    id: t.id.clone(),
-                    name: t.name.clone(),
-                    duration_seconds,
-                    remaining_seconds: duration_seconds,
-                    running: false,
-                }),
-                _ => None,
+            .filter_map(|t| {
+                let mut item = ShowTimer::countdown(&t.name, 0.);
+                item.id = t.id.clone();
+                item.timing.allow_overrun = t.allows_overrun;
+                match t.timer {
+                    NativeTimerKind::Countdown { duration_seconds } => {
+                        item.duration_seconds = duration_seconds
+                    }
+                    NativeTimerKind::Elapsed {
+                        start_seconds,
+                        end_seconds,
+                    } => {
+                        item.timing.elapsed = true;
+                        item.duration_seconds = start_seconds;
+                        item.timing.end_seconds = end_seconds;
+                    }
+                    NativeTimerKind::CountdownToTime {
+                        time_of_day_seconds,
+                        period,
+                    } => {
+                        // Native TimePeriod = 0 AM, 1 PM, 2 24-hour clock.
+                        let s = time_of_day_seconds as u32;
+                        let time = if period == 2 {
+                            s
+                        } else {
+                            s % 43200 + period as u32 * 43200
+                        };
+                        item.local_minute = Some((time / 60) as u16);
+                        item.timing.local_second = (time % 60) as u8;
+                    }
+                    NativeTimerKind::Unknown => return None,
+                }
+                item.reset();
+                Some(item)
             })
             .collect()
     }
@@ -941,11 +1015,10 @@ fn parse_timers(m: &Message, summary: &mut ProfileSummary) -> Result<()> {
             }
             _ => NativeTimerKind::Unknown,
         };
-        if !matches!(timer, NativeTimerKind::Countdown { .. }) {
-            summary.warnings.push(format!("Timer '{}' is retained as metadata; only countdown timers are currently projected to the runtime.", t.text(2)));
-        }
-        if boolean(&config, 4) {
-            summary.warnings.push(format!("Timer '{}' allows overrun; this behavior is retained as metadata and is not applied by the current countdown runtime.", t.text(2)));
+        if matches!(timer, NativeTimerKind::Unknown) {
+            summary
+                .warnings
+                .push(format!("Unknown timer '{}' retained unchanged.", t.text(2)));
         }
         summary.timers.push(NativeTimer {
             id,
@@ -1050,10 +1123,13 @@ fn parse_link(m: &Message) -> Result<StageDataLink> {
             transform: c.uint(5),
         },
         11 => StageDataLink::StageMessage,
+        12 if c.uint(5) == 0 => StageDataLink::VideoRemaining,
         13 => StageDataLink::SlideImage {
             next: c.uint(1) == 1,
         },
         15 => StageDataLink::GroupName { source: c.uint(1) },
+        20 if c.field(1).is_some() && c.field(2).is_none() => StageDataLink::CaptureStatus,
+        23 => StageDataLink::AudioRemaining,
         24 => StageDataLink::Presentation,
         25 => StageDataLink::SlideLabel {
             next: c.uint(1) == 1,
@@ -1229,10 +1305,12 @@ fn project_stage_layouts(
                         let format = config.child(3)?;
                         StageSource::Timer {
                             timer_id,
-                            format: if format.uint(1) == 0 {
-                                StageTimerFormat::MinutesSeconds
-                            } else {
+                            format: if format.uint(1) != 0 {
                                 StageTimerFormat::HoursMinutesSeconds
+                            } else if format.uint(2) == 0 && format.uint(3) != 0 {
+                                StageTimerFormat::Seconds
+                            } else {
+                                StageTimerFormat::MinutesSeconds
                             },
                         }
                     }
@@ -1280,6 +1358,18 @@ fn project_stage_layouts(
                         }
                         StageSource::StageMessage
                     }
+                    // The live video clock is the presentation channel only.
+                    // Never substitute it for the independent announcement channel.
+                    12 | 23 if property == 23 || config.uint(5) == 0 => {
+                        if !config.fields.is_empty() {
+                            summary.warnings.push(format!("Stage layout '{name}': media countdown uses the Studio format. Native formatting, colour triggers and loop filtering remain in the source."));
+                        }
+                        if property == 12 {
+                            StageSource::VideoRemaining
+                        } else {
+                            StageSource::AudioRemaining
+                        }
+                    }
                     13 if config.uint(1) <= 1 => {
                         if object.rotation != 0.0 {
                             summary.warnings.push(format!("Stage layout '{name}': rotated slide-image binding is retained without activation."));
@@ -1292,6 +1382,9 @@ fn project_stage_layouts(
                     15 if config.uint(1) <= 1 => StageSource::GroupName {
                         next: config.uint(1) == 1,
                     },
+                    20 if config.field(1).is_some() && config.field(2).is_none() => {
+                        StageSource::CaptureStatus
+                    }
                     24 if config.uint(1) == 0 => StageSource::Presentation,
                     25 if config.uint(1) <= 1 => StageSource::SlideLabel {
                         next: config.uint(1) == 1,

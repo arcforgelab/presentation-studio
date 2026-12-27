@@ -1,8 +1,6 @@
 # Local media transport
 
-The operator controls the existing independent decoder through loopback HTTP.
-These are Presentation Studio endpoints; they are not a claim of ProPresenter
-API or Remote compatibility. The operator can disconnect without stopping media.
+Ekkya Studio runs three independent channels on loopback. The background uses `/media/transport`, independent music uses `/audio/transport`, and announcements use `/announcements/transport`. The operator can disconnect without stopping the show.
 
 `GET /media/transport` returns the active asset identity, decoder availability,
 playing/ended state, position and optional duration in seconds, measured audio
@@ -40,16 +38,13 @@ the output sink. They can therefore show a muted clip's source level. If the
 plugin or an audio stream is unavailable, the value arrays are empty and the UI
 does not invent levels. Paused/ended media clears the displayed readings.
 
-The current runtime has one media channel. Audio files and background video use
-that channel, and independent announcement media is not implemented. The
-announcement transport tab is disabled. Audio Clear stops an active audio file;
-it does not pretend to clear a second audio engine while video continues.
-Playback position is not restored after a runtime restart.
+A cued video starts paused. The background supervisor can preload one upcoming video off air. A foreground clip can pause music and resume it unless the operator has manually changed that transport. Clearing announcements leaves the background and music intact. The elapsed playback position is not a recovery checkpoint.
 
-The added endpoints do not change protocol version 2. An older running show
-process may pass the workspace handshake while lacking these endpoints; its
-media transport remains disabled. Restart that process after the event, or run
-the new build on a separate port. Updating the operator never kills a live show.
+The local protocol is version 3. Older instances may lack new commands or routes. After an event, stop the show from the Status menu and reconnect to use the new runtime. The installer leaves any active show running. `PUT /windowed-outputs` takes either a logical `source` or a window ID in `close`. These copies are transient.
+
+The media transition duration is independent of slide timing. During a dissolve, the renderer holds the outgoing GPU texture until the incoming stream produces a complete frame and the fade finishes. No second decoder is kept alive for the outgoing image. Disk and RTMP recording use the same drawing path. See [verification](VERIFICATION-0.2.2.md).
+
+## Historical test notes
 
 Linux process verification is recorded in
 `artifacts/qa/iteration4-media-transport-2026-10-27/worker-evidence.json` and

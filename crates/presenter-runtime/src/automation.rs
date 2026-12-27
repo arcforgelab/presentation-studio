@@ -33,19 +33,27 @@ pub struct Status {
 impl AutomationController {
     pub fn load(directory: Option<&Path>) -> Result<Self> {
         let path = directory.map(|directory| directory.join("automation.json"));
-        let catalog = match &path {
-            Some(path) if path.is_file() => serde_json::from_slice::<Catalog>(&fs::read(path)?)
-                .context("saved automation catalog is invalid; preserve it for recovery")?,
-            _ => Catalog::default(),
+        let mut last_error = None;
+        let engine = match &path {
+            Some(path) if path.is_file() => {
+                let bytes = fs::read(path)?;
+                // Do not validate transient media availability on recovery.
+                let decoded = (|| -> Result<Engine> {
+                    let catalog: Catalog = serde_json::from_slice(&bytes)?;
+                    Ok(Engine::new(catalog)?)
+                })();
+                match decoded {
+                    Ok(engine) => engine,
+                    Err(error) => {
+                        last_error = Some(crate::preserve_invalid(path, &error)?);
+                        Engine::new(Catalog::default())?
+                    }
+                }
+            }
+            _ => Engine::new(Catalog::default())?,
         };
-        // Runtime-only dependencies may be temporarily unavailable after restart.
-        // Keep the catalog recoverable; each actual execution revalidates its files.
-        let engine = Engine::new(catalog)?;
         Ok(Self {
-            inner: Mutex::new(ControllerState {
-                engine,
-                last_error: None,
-            }),
+            inner: Mutex::new(ControllerState { engine, last_error }),
             origin: Instant::now(),
             path,
         })
@@ -68,8 +76,20 @@ impl AutomationController {
     }
 
     pub fn replace_catalog(&self, catalog: Catalog) -> Result<()> {
+        self.update_catalog(catalog, None)
+    }
+    fn update_catalog(&self, catalog: Catalog, expected: Option<&Value>) -> Result<()> {
         validate_catalog(&catalog)?;
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(expected) = expected {
+            let status = state.engine.status();
+            if status.running
+                || status.paused
+                || serde_json::to_value(state.engine.catalog())? != *expected
+            {
+                anyhow::bail!("The automation catalog changed or a timeline is active");
+            }
+        }
         // Write first. A failed save must not replace an armed catalog or stop a show.
         if let Some(path) = &self.path {
             let directory = path
@@ -80,7 +100,11 @@ impl AutomationController {
             temporary.as_file().sync_all()?;
             temporary.persist(path).map_err(|error| error.error)?;
         }
-        state.engine.replace_catalog(catalog)?;
+        if expected.is_some() {
+            state.engine.edit_catalog(catalog)?;
+        } else {
+            state.engine.replace_catalog(catalog)?;
+        }
         state.last_error = None;
         Ok(())
     }
@@ -129,6 +153,23 @@ impl AutomationController {
             .stop();
     }
 
+    // Read exactly once from a locally saved show, never from the catalog
+    // edit path. Adding a binding does not execute its constituent actions.
+    fn startup(&self, show: &SharedShow) {
+        let catalog = self.catalog();
+        for item in &catalog.macros {
+            if catalog
+                .collections
+                .attributes
+                .get(&item.id)
+                .is_some_and(|a| a.startup)
+                && let Err(error) = self.trigger_macro(&item.id, show)
+            {
+                show.set_error(format!("Startup macro: {error}"));
+                break;
+            }
+        }
+    }
     fn tick(&self, show: &SharedShow) {
         let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let unix_millis = SystemTime::now()
@@ -172,6 +213,13 @@ fn validate_catalog(catalog: &Catalog) -> Result<()> {
         let mut staged = LiveState::default();
         for command in commands {
             validate_command(command).map_err(anyhow::Error::msg)?;
+            if let presenter_core::Command::PresentMessage { preset, .. } = command {
+                for t in &preset.timers {
+                    if !staged.timers.iter().any(|a| a.id == t.id) {
+                        staged.timers.push(t.clone());
+                    }
+                }
+            }
             staged.apply(command.clone()).map_err(anyhow::Error::msg)?;
         }
     }
@@ -180,6 +228,7 @@ fn validate_catalog(catalog: &Catalog) -> Result<()> {
 
 pub fn start_scheduler(show: SharedShow) -> thread::JoinHandle<()> {
     thread::spawn(move || {
+        show.automation.startup(&show);
         while !show.shutdown.load(Ordering::Relaxed) {
             show.automation.tick(&show);
             thread::sleep(Duration::from_millis(10));
@@ -200,6 +249,22 @@ pub(crate) fn handle_route(
             200,
             serde_json::to_value(show.automation.catalog()).unwrap(),
         ),
+        (Method::Put, "/automation/edit") => {
+            #[derive(serde::Deserialize)]
+            struct Edit {
+                before: Value,
+                after: Catalog,
+            }
+            let update = match serde_json::from_slice::<Edit>(body) {
+                Ok(v) => v,
+                Err(e) => return respond(request, 400, json!({"error":e.to_string()})),
+            };
+            result(
+                request,
+                show.automation
+                    .update_catalog(update.after, Some(&update.before)),
+            );
+        }
         (Method::Put, "/automation") => {
             let catalog = match serde_json::from_slice::<Catalog>(body) {
                 Ok(catalog) => catalog,
@@ -284,6 +349,55 @@ mod tests {
     use super::*;
     use presenter_core::{Command, MediaAsset, MediaKind};
     #[test]
+    fn editing_macro_does_not_start_timer_and_stale_edit_cannot_erase_it() {
+        use presenter_core::{ShowTimer, TimerAction};
+        let directory = tempfile::tempdir().unwrap();
+        let show = SharedShow::new(Some(directory.path().to_owned())).unwrap();
+        let stale = serde_json::to_value(show.automation.catalog()).unwrap();
+        let timer = ShowTimer::countdown("Countdown", 5.);
+        let mut catalog = Catalog::default();
+        for (id, command) in [
+            ("on-launch", timer.command(TimerAction::Start)),
+            (
+                "manual",
+                Command::SetMessage {
+                    text: "Should not run".into(),
+                },
+            ),
+        ] {
+            catalog.macros.push(presenter_automation::Macro {
+                id: id.to_owned(),
+                name: id.to_owned(),
+                commands: vec![command],
+            });
+        }
+        catalog
+            .collections
+            .attributes
+            .entry("on-launch".into())
+            .or_default()
+            .startup = true;
+        show.automation
+            .update_catalog(catalog, Some(&stale))
+            .unwrap();
+        assert!(show.snapshot().timers.is_empty());
+        assert!(
+            show.automation
+                .update_catalog(Catalog::default(), Some(&stale))
+                .is_err()
+        );
+        assert_eq!(show.automation.catalog().macros.len(), 2);
+        drop(show);
+        let restored = SharedShow::new(Some(directory.path().to_owned())).unwrap();
+        assert_eq!(restored.automation.catalog().macros.len(), 2);
+        restored.automation.startup(&restored);
+        let live = restored.snapshot();
+        assert_eq!(live.timers.len(), 1);
+        assert_eq!(live.timers[0].id, timer.id);
+        assert!(live.timers[0].running);
+        assert!(live.message.is_empty());
+    }
+    #[test]
     fn batch_rejection_does_not_partly_clear_the_show() {
         let show = SharedShow::new(None).unwrap();
         show.apply(Command::SetMessage {
@@ -314,6 +428,8 @@ mod tests {
                     Command::Clear { layer: None },
                     Command::SetMedia {
                         media: Some(MediaAsset {
+                            markers: Vec::new(),
+                            presentation: Default::default(),
                             id: "asset".into(),
                             name: "Temporary".into(),
                             path: media.path().to_string_lossy().into_owned(),

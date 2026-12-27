@@ -1,13 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <title>Presentation Studio application icon</title>
-  <defs>
-    <linearGradient id="background" x2="1" y2="1"><stop stop-color="#242d49"/><stop offset="1" stop-color="#111827"/></linearGradient>
-    <linearGradient id="accent" x2="1" y2="1"><stop stop-color="#45d0f0"/><stop offset="1" stop-color="#397af4"/></linearGradient>
-  </defs>
-  <rect x="8" y="8" width="240" height="240" rx="53" fill="url(#background)"/>
-  <rect x="54" y="42" width="158" height="120" rx="15" fill="#7e83ff" opacity=".7"/>
-  <rect x="35" y="61" width="169" height="122" rx="15" fill="url(#accent)"/>
-  <rect x="46" y="72" width="147" height="100" rx="7" fill="#142442"/>
-  <path d="M104 94L149 122L104 150Z" fill="#f7fbff"/>
-  <path d="M119.5 184V207M89 211H150" fill="none" stroke="#c9e4ff" stroke-width="10" stroke-linecap="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#5146e6"/><path d="M7 18v4m5-10v16m5-20v24m5-17v10m5-14v18m5-12v6" stroke="white" stroke-width="3.2" stroke-linecap="round"/></svg>

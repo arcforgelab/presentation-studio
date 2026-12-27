@@ -1,0 +1,32 @@
+[package]
+name = "ekkya-migrator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+presenter-core.workspace = true
+presenter-store.workspace = true
+presenter-compat.workspace = true
+presenter-profile.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+swash = "0.2"
+dunce = "1"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+directories = "6"
+open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
+egui.workspace = true
+rfd = "0.17"
+
+[target.'cfg(windows)'.dependencies]
+# Windows' basic display driver exposes legacy OpenGL. Use the same graphics
+# backend as the operator so it can also run on a software Direct3D adapter.
+eframe = { version = "0.36", default-features = false, features = ["default_fonts", "wgpu"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow"] }

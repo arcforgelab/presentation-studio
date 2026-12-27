@@ -9,6 +9,7 @@ pub(super) struct ThumbnailService {
 }
 struct ThumbnailJob {
     request: Request,
+    fonts: WorkspaceFonts,
     slide: Slide,
     edge: u32,
     format: image::ImageFormat,
@@ -23,16 +24,14 @@ impl ThumbnailService {
             while let Ok(job) = receiver.recv() {
                 let ThumbnailJob {
                     request,
+                    fonts,
                     slide,
                     edge,
                     format,
                 } = job;
-                match thumbnail(
-                    renderer.get_or_insert_with(presenter_render::Renderer::default),
-                    &slide,
-                    edge,
-                    format,
-                ) {
+                let renderer = renderer.get_or_insert_with(presenter_render::Renderer::default);
+                renderer.set_workspace_fonts(fonts);
+                match thumbnail(renderer, &slide, edge, format) {
                     Ok(bytes) => {
                         let mime = if format == image::ImageFormat::Png {
                             "image/png"
@@ -145,7 +144,7 @@ fn details(presentation: &Presentation, index: usize) -> Value {
         .collect();
     json!({"id":identifier(&presentation.id,&presentation.name,index),"name":presentation.name,
         "groups":groups,"has_timeline":false,"has_timeline_items":false,
-        "presentation_path":presentation.source_path.as_deref().unwrap_or_default(),"destination":"presentation"})
+        "presentation_path":presentation.source_path.as_deref().unwrap_or_default(),"destination":if presentation.announcement {"announcements"}else{"presentation"}})
 }
 fn unset_color() -> Value {
     // Group/slide label colors are not part of the current document model. An
@@ -246,6 +245,7 @@ pub(super) fn handle(request: Request, show: &SharedShow, url: &str) {
                 json!({"error":"Thumbnail slide index out of range"}),
             );
         };
+        let fonts = state.fonts.clone();
         drop(state);
         if slide
             .media
@@ -269,6 +269,7 @@ pub(super) fn handle(request: Request, show: &SharedShow, url: &str) {
         };
         return show.thumbnails.submit(ThumbnailJob {
             request,
+            fonts,
             slide,
             edge,
             format,
@@ -299,14 +300,31 @@ pub(super) fn handle(request: Request, show: &SharedShow, url: &str) {
             },
         };
         let ordered = slides(presentation);
+        let index = match parts[1] {
+            "trigger" | "next" => (index..ordered.len())
+                .find(|&n| !ordered[n].behavior.disabled)
+                .unwrap_or(ordered.len()),
+            "previous" => (0..=index)
+                .rev()
+                .find(|&n| ordered.get(n).is_some_and(|s| !s.behavior.disabled))
+                .unwrap_or(ordered.len()),
+            _ => index,
+        };
         let Some(slide) = ordered.get(index).copied().cloned() else {
             return respond(request, 404, json!({"error":"Slide index out of range"}));
         };
-        let command = Command::Take {
-            presentation_name: presentation.name.clone(),
-            slide,
-            next: ordered.get(index + 1).copied().cloned(),
-        };
+        if slide.behavior.disabled {
+            drop(state);
+            return respond(request, 409, json!({"error":"slide disabled"}));
+        }
+        let command = presentation.cue(
+            &slide,
+            ordered
+                .iter()
+                .skip(index + 1)
+                .copied()
+                .find(|s| !s.behavior.disabled),
+        );
         drop(state);
         return respond_command(request, show.apply(command));
     }
@@ -441,6 +459,8 @@ fn thumbnail(
         slide.objects.insert(
             0,
             SlideObject {
+                builds: Default::default(),
+                appearance: Default::default(),
                 id: "api-media-background".into(),
                 name: media.name.clone(),
                 rect: Rect {
@@ -493,6 +513,8 @@ mod tests {
         second.id = "second-slide".into();
         Workspace {
             presentations: vec![Presentation {
+                copyright: Default::default(),
+                announcement: false,
                 id: "test-presentation".into(),
                 name: "Служение / Sunday".into(),
                 category: String::new(),
@@ -505,7 +527,8 @@ mod tests {
         }
     }
     fn get(url: &str) -> Value {
-        ureq::get(url)
+        crate::test_client()
+            .get(url)
             .call()
             .unwrap()
             .body_mut()
@@ -575,7 +598,8 @@ mod tests {
             get(&format!("{url}/v1/presentation/slide_index"))["presentation_index"],
             Value::Null
         );
-        ureq::get(format!("{url}/v1/presentation/test-presentation/1/trigger"))
+        crate::test_client()
+            .get(format!("{url}/v1/presentation/test-presentation/1/trigger"))
             .call()
             .unwrap();
         let active = get(&format!("{url}/v1/presentation/active"));
@@ -589,7 +613,9 @@ mod tests {
             ("chunked=invalid", 400),
             ("chunked=false&chunked=true", 400),
         ] {
-            let result = ureq::get(format!("{url}/v1/presentation/active?{query}")).call();
+            let result = crate::test_client()
+                .get(format!("{url}/v1/presentation/active?{query}"))
+                .call();
             assert!(matches!(result,Err(ureq::Error::StatusCode(code)) if code==status));
         }
         assert_known_schema(
@@ -604,12 +630,15 @@ mod tests {
             &snapshot["paths"]["/v1/presentation/slide_index"]["get"]["responses"]["200"]["content"]
                 ["application/json"]["schema"],
         );
-        let unsupported = ureq::get(format!("{url}/v1/presentation/focused")).call();
+        let unsupported = crate::test_client()
+            .get(format!("{url}/v1/presentation/focused"))
+            .call();
         assert!(matches!(unsupported, Err(ureq::Error::StatusCode(501))));
-        let invalid = ureq::get(format!(
-            "{url}/v1/presentation/test-presentation/0/extra/trigger"
-        ))
-        .call();
+        let invalid = crate::test_client()
+            .get(format!(
+                "{url}/v1/presentation/test-presentation/0/extra/trigger"
+            ))
+            .call();
         assert!(matches!(invalid, Err(ureq::Error::StatusCode(501))));
         show.shutdown.store(true, Ordering::Relaxed);
         server.thread.join().unwrap();
@@ -638,15 +667,19 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Verse", "Intro", "Verse"]
         );
-        ureq::get(format!("{url}/v1/presentation/test-presentation/2/trigger"))
+        crate::test_client()
+            .get(format!("{url}/v1/presentation/test-presentation/2/trigger"))
             .call()
             .unwrap();
         assert_eq!(show.snapshot().current.unwrap().id, "second-slide");
         for suffix in ["slide_index", "active/next/trigger"] {
-            let result = ureq::get(format!("{url}/v1/presentation/{suffix}")).call();
+            let result = crate::test_client()
+                .get(format!("{url}/v1/presentation/{suffix}"))
+                .call();
             assert!(matches!(result, Err(ureq::Error::StatusCode(501))));
         }
-        ureq::get(format!("{url}/v1/presentation/active/1/trigger"))
+        crate::test_client()
+            .get(format!("{url}/v1/presentation/active/1/trigger"))
             .call()
             .unwrap();
         assert_eq!(show.snapshot().current.unwrap().id, "first-slide");
@@ -703,7 +736,7 @@ mod tests {
                 (225, 400),
             ),
         ] {
-            let mut req = ureq::get(format!("{url}{query}"));
+            let mut req = crate::test_client().get(format!("{url}{query}"));
             if let Some(accept) = accept {
                 req = req.header("Accept", accept);
             }
@@ -721,6 +754,8 @@ mod tests {
             .save(&path)
             .unwrap();
         ws.presentations[0].slides[0].media = Some(MediaAsset {
+            markers: Vec::new(),
+            presentation: Default::default(),
             id: "missing".into(),
             name: "Image background".into(),
             path: path.to_string_lossy().into_owned(),
@@ -729,7 +764,8 @@ mod tests {
             muted: true,
         });
         show.set_workspace(ws.clone()).unwrap();
-        let bytes = ureq::get(format!("{url}?quality=100&thumbnail_type=png"))
+        let bytes = crate::test_client()
+            .get(format!("{url}?quality=100&thumbnail_type=png"))
             .call()
             .unwrap()
             .body_mut()
@@ -741,17 +777,18 @@ mod tests {
             "/nonexistent/missing-reference.png".into();
         show.set_workspace(ws.clone()).unwrap();
         assert!(matches!(
-            ureq::get(&url).call(),
+            crate::test_client().get(&url).call(),
             Err(ureq::Error::StatusCode(422))
         ));
         ws.presentations[0].slides[0].media.as_mut().unwrap().kind = MediaKind::Video;
         show.set_workspace(ws).unwrap();
         assert!(matches!(
-            ureq::get(&url).call(),
+            crate::test_client().get(&url).call(),
             Err(ureq::Error::StatusCode(501))
         ));
         assert!(
-            ureq::get(format!("http://{}/health", server.address))
+            crate::test_client()
+                .get(format!("http://{}/health", server.address))
                 .call()
                 .is_ok()
         );
@@ -813,12 +850,14 @@ mod tests {
         show.thumbnails = Arc::new(ThumbnailService { sender });
         let server = start_server(show.clone(), 0).unwrap();
         let url = format!("http://{}", server.address);
-        let result = ureq::get(format!(
-            "{url}/v1/presentation/test-presentation/thumbnail/0"
-        ))
-        .call();
+        let result = crate::test_client()
+            .get(format!(
+                "{url}/v1/presentation/test-presentation/thumbnail/0"
+            ))
+            .call();
         assert!(matches!(result, Err(ureq::Error::StatusCode(503))));
-        ureq::get(format!("{url}/v1/presentation/test-presentation/0/trigger"))
+        crate::test_client()
+            .get(format!("{url}/v1/presentation/test-presentation/0/trigger"))
             .call()
             .unwrap();
         assert_eq!(get(&format!("{url}/state"))["current"]["id"], "first-slide");

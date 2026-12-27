@@ -10,7 +10,7 @@ use std::{
 };
 
 const MAX_ENTRIES: usize = 4096;
-const MAX_TOTAL: u64 = 512 * 1024 * 1024;
+const MAX_TOTAL: u64 = crate::archive::MAX_ARCHIVE;
 #[derive(Debug)]
 pub struct ExportBundleReport {
     pub media_files: usize,
@@ -39,7 +39,7 @@ pub fn export_bundle(
             "theme package wrapping is separate from presentation bundles".into(),
         ));
     }
-    let raw = doc.export(presentation)?;
+    let raw = doc.export_edited(presentation)?;
     let mut root = Message::parse(&raw)?;
     let mut assets: Vec<Asset> = vec![];
     let mut names: HashMap<PathBuf, String> = HashMap::new();
@@ -63,9 +63,9 @@ pub fn export_bundle(
             }
             let file = fs::File::open(&source)?;
             let meta = file.metadata()?;
-            if !meta.is_file() || meta.len() > crate::MAX_DOCUMENT as u64 {
+            if !meta.is_file() || meta.len() > crate::archive::MAX_MEDIA {
                 return Err(CompatError::UnsafeArchive(
-                    "bundle asset is not a regular file or exceeds 128 MiB".into(),
+                    "bundle asset is not a regular file or exceeds 16 GiB".into(),
                 ));
             }
             total = total
@@ -73,7 +73,7 @@ pub fn export_bundle(
                 .ok_or_else(|| CompatError::UnsafeArchive("bundle size overflow".into()))?;
             if total > MAX_TOTAL {
                 return Err(CompatError::UnsafeArchive(
-                    "bundle exceeds 512 MiB expanded size".into(),
+                    "bundle exceeds 64 GiB expanded size".into(),
                 ));
             }
             let extension = source
@@ -138,11 +138,11 @@ pub fn export_bundle(
         zip.start_file("presentation.pro", options)?;
         zip.write_all(&native)?;
         for asset in &mut assets {
-            zip.start_file(&asset.name, options)?;
-            let copied = std::io::copy(
-                &mut (&mut asset.file).take(crate::MAX_DOCUMENT as u64 + 1),
-                &mut zip,
+            zip.start_file(
+                &asset.name,
+                options.large_file(asset.length >= u32::MAX as u64),
             )?;
+            let copied = std::io::copy(&mut (&mut asset.file).take(asset.length + 1), &mut zip)?;
             let after = asset.file.metadata()?;
             if copied != asset.length
                 || after.len() != asset.length
@@ -161,7 +161,7 @@ pub fn export_bundle(
     }
     staged.as_file().sync_all()?;
     staged.persist(destination).map_err(|e| e.error)?;
-    let mut warnings=vec!["Schema-based ZIP payload: opening/importing this package in ProPresenter has not been verified. The ZIP layout and ROOT_CURRENT_RESOURCE path use remain acceptance tests.".into(),"Recognized static image/fill/media-action dependencies are packed. Dependencies in unsupported native actions or opaque extensions remain in the original bytes and are not automatically discovered.".into()];
+    let mut warnings=vec!["Schema-based ZIP payload: opening this package in the source application has not been verified. The ZIP layout and ROOT_CURRENT_RESOURCE path use remain acceptance tests.".into(),"Recognized static image/fill/media-action dependencies are packed. Dependencies in unsupported native actions or opaque extensions remain in the original bytes and are not automatically discovered.".into()];
     #[cfg(unix)]
     if let Err(error) = fs::File::open(parent).and_then(|f| f.sync_all()) {
         warnings.push(format!(
@@ -177,7 +177,7 @@ pub fn export_bundle(
         warnings,
     })
 }
-fn source_path(reference: &str, source_document: Option<&str>) -> Result<PathBuf> {
+pub(crate) fn source_path(reference: &str, source_document: Option<&str>) -> Result<PathBuf> {
     let path = Path::new(reference);
     if path.is_file() {
         return Ok(path.to_path_buf());
@@ -201,7 +201,7 @@ fn source_path(reference: &str, source_document: Option<&str>) -> Result<PathBuf
 fn static_media(media: &Message) -> bool {
     media.field(2).is_some() && [4, 5, 6].iter().any(|n| media.field(*n).is_some())
 }
-fn visit_media(
+pub(crate) fn visit_media(
     root: &mut Message,
     visitor: &mut impl FnMut(&mut Message) -> Result<()>,
 ) -> Result<()> {
@@ -269,6 +269,8 @@ mod tests {
             opacity: 1.,
         });
         p.slides[0].objects.push(SlideObject {
+            builds: Default::default(),
+            appearance: Default::default(),
             id: new_id(),
             name: "Second image".into(),
             rect: Default::default(),
@@ -284,6 +286,8 @@ mod tests {
             },
         });
         let media = MediaAsset {
+            markers: Vec::new(),
+            presentation: Default::default(),
             id: new_id(),
             name: "Loop".into(),
             path: directory.join("loop.mp4").to_string_lossy().into_owned(),
@@ -395,7 +399,7 @@ mod tests {
         assert_eq!(fs::read(&dest).unwrap(), b"keep this exact destination");
         fs::File::create(d.path().join("loop.mp4"))
             .unwrap()
-            .set_len(crate::MAX_DOCUMENT as u64 + 1)
+            .set_len(crate::archive::MAX_MEDIA + 1)
             .unwrap();
         assert!(export_bundle(&doc, &p, &dest).is_err());
         assert_eq!(fs::read(&dest).unwrap(), b"keep this exact destination");

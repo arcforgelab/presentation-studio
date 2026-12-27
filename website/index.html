@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10092f">
+<title>Ekkya Studio — презентации для зала и сцены</title>
+<meta name="description" content="Редактор слайдов, песни, Библия, видео, экраны зала и сцены, автоматизация, запись и трансляции. Скачайте Ekkya Studio для Windows, macOS и Linux.">
+<meta property="og:title" content="Ekkya Studio — презентации для зала и сцены">
+<meta property="og:description" content="Слайды, Библия, видео и таймеры в одном приложении.">
+<meta property="og:image" content="https://studio.ekkya.ru/assets/show.webp">
+<meta property="og:url" content="https://studio.ekkya.ru/">
+<link rel="canonical" href="https://studio.ekkya.ru/">
+<link rel="icon" href="/assets/logo.svg">
+<link rel="preload" href="/assets/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/studio.css">
+<script defer src="/assets/download.js"></script>
+<script defer src="/assets/profile.js"></script>
+<script defer src="/assets/studio.js"></script>
+</head>
+<body class="home">
+<a class="skip" href="#main">К содержимому</a>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 16v2a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-2"/></symbol>
+<symbol id="right" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+<symbol id="up-right" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+<symbol id="os-windows" viewBox="0 0 24 24"><path d="M2 3h9v8H2zm11 0h9v8h-9zM2 13h9v8H2zm11 0h9v8h-9z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="os-macos" viewBox="0 0 24 24"><path d="M18 13c0-1.8 1-3.3 2.5-4.1-1.1-1.6-2.8-2.4-4.5-2.4-1.8 0-3.2 1.1-4.1 1.1-.9 0-2.4-1.1-3.8-1.1-3.4 0-5.8 3-5.8 6.8 0 3.6 2.9 9.3 5.5 9.3 1.2 0 2.2-1 4.1-1 1.8 0 2.5 1 4 1 2.1 0 4.2-3.2 5.2-6-1.8-.7-3.1-2-3.1-3.6zM12 5.8c2.6 0 4.6-2.3 4.6-5C14.3 1 11.8 3 12 5.8z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="os-linux" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+</svg>
+<main id="main">
+<section class="opening">
+<header class="top wrap">
+<a href="/" class="brand"><img src="/assets/logo.svg" width="36" height="36" alt="">Ekkya <span>Studio</span></a>
+<nav aria-label="Разделы сайта"><a href="/features/">Возможности</a><a href="#migrator">Из ProPresenter</a><a href="/releases/">Версии</a><a href="#download">Скачать</a><a class="parent" href="https://ekkya.ru/">Ekkya<svg aria-hidden="true"><use href="#up-right"/></svg></a></nav>
+<a href="/connect/" class="signin" id="account" aria-label="Войти через Ekkya"><span>Войти<span class="long-label"> через Ekkya</span></span><svg aria-hidden="true"><use href="#up-right"/></svg></a>
+</header>
+<div class="hero wrap">
+<div class="pitch">
+<a class="edition" href="/releases/{{VERSION}}/"><span>Studio {{VERSION}}</span> Что нового <svg aria-hidden="true"><use href="#right"/></svg></a>
+<h1>Один пульт<br>для зала <span>и сцены</span></h1>
+<p>Показывайте слова песен, стихи и видео в зале. Выводите следующий слайд, заметки и таймер на монитор ведущего.</p>
+<div class="actions">
+<a class="button primary" id="primary" href="#download"><svg aria-hidden="true"><use id="primary-icon" href="#down"/></svg><span>Выбрать версию</span></a>
+<a id="alternatives" href="#download">Все системы <svg aria-hidden="true"><use href="#right"/></svg></a>
+</div>
+<small>Предварительная сборка · <span id="detail">Windows, macOS и Linux</span></small>
+</div>
+<div class="rehearsal" aria-label="Пример вывода на два экрана" role="group">
+<div class="screens" aria-live="polite" aria-atomic="true">
+<div class="hall" data-background="daybreak"><span class="screen-label">Зал</span>
+<strong id="audience">Добро пожаловать</strong><span id="caption">Воскресное служение</span></div>
+<div class="presenter"><div><span class="screen-label">Сцена</span><b id="time">05:00</b></div>
+<strong id="cue">Пригласить всех в зал</strong><span>Далее <b id="after">Чтение</b></span></div>
+</div>
+<div class="cues" role="group" aria-label="Переключить пример слайда" hidden>
+<button aria-pressed="true" data-slide="daybreak"><i></i>Начало</button>
+<button aria-pressed="false" data-slide="aurora"><i></i>Чтение</button>
+<button aria-pressed="false" data-slide="tide"><i></i>Объявления</button>
+</div>
+</div>
+</div>
+</section>
+<section class="showcase wrap" id="features" aria-labelledby="gallery-title">
+<div class="overview-heading">
+<h2 id="gallery-title">За пультом Studio</h2>
+<a class="sums" href="/features/">Все возможности <svg aria-hidden="true"><use href="#right"/></svg></a>
+</div>
+<div class="modes" role="group" aria-label="Интерфейс программы">
+<button data-view="show" data-topic="show" aria-pressed="true">Показ</button>
+<button data-view="bible" data-topic="bible" aria-pressed="false">Библия</button>
+<button data-view="style" data-topic="verse-style" aria-pressed="false">Оформление</button>
+<button data-view="stage" data-topic="stage" aria-pressed="false">Сцена</button>
+<button data-view="edit" data-topic="editor" aria-pressed="false">Редактор</button>
+<button data-view="song" data-topic="songs" aria-pressed="false">Песни</button>
+<button data-view="automation" data-topic="automation" aria-pressed="false">Таймлайн</button>
+<button data-view="capture" data-topic="capture" aria-pressed="false">Эфир</button>
+</div>
+<figure>
+<button id="enlarge" aria-label="Увеличить снимок интерфейса"><img id="preview" fetchpriority="high" src="/assets/show.webp" width="1906" height="1028" alt="Окно управления показом с библиотекой, слайдами и экраном зала"><span><svg aria-hidden="true"><use href="#expand"/></svg></span></button>
+<figcaption>
+<div aria-live="polite"><h2 id="view-title">Всё служение в одном плейлисте</h2>
+<p id="view-copy">Расположите песни, объявления и видео по порядку. Выбранный слайд появится на экране зала, а на пульте останется видна вся программа.</p>
+<a class="sums" id="view-more" href="/features/#show">Как это работает <svg aria-hidden="true"><use href="#right"/></svg></a></div>
+<div class="arrows"><button class="prev" aria-label="Предыдущий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button><button class="next" aria-label="Следующий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button></div>
+</figcaption>
+</figure>
+</section>
+<section class="plan">
+<div class="wrap split">
+<div class="lead"><a href="https://ekkya.ru/" class="brand"><img src="/assets/logo.svg" alt="" width="32" height="32">Ekkya <svg aria-hidden="true"><use href="#up-right"/></svg></a>
+<h2>Как подготовиться к воскресенью</h2></div>
+<div class="sequence">
+<div><h3>Согласуйте план в Ekkya</h3><p>Назначьте музыкантов и техников, выберите версии песен и соберите материалы к репетиции.</p><a href="https://ekkya.ru/" class="sums">Перейти в Ekkya <svg aria-hidden="true"><use href="#up-right"/></svg></a></div>
+<div><h3>Соберите плейлист в Studio</h3><p>Добавьте песни из локальной библиотеки, импортируйте презентацию PowerPoint и проверьте переход к видео. Библиотека хранится на компьютере. Автосинхронизации с планом Ekkya нет.</p><a href="/features/#files" class="sums">Какие файлы можно открыть <svg aria-hidden="true"><use href="#right"/></svg></a></div>
+<div><h3>Проверьте экраны до начала встречи</h3><p>Откройте тестовую таблицу на проекторе, посмотрите на текст с последнего ряда и убедитесь, что подсказки видны только на сцене.</p><a href="/features/#screens" class="sums">Настроить экраны <svg aria-hidden="true"><use href="#right"/></svg></a></div>
+</div></div></section>
+
+
+<section class="overview wrap" aria-labelledby="tools-heading">
+<div class="overview-heading"><h2 id="tools-heading">Что нужно для показа</h2>
+<a class="button" href="/features/">Открыть весь каталог <svg aria-hidden="true"><use href="#right"/></svg></a></div>
+<div class="topics">
+<a href="/features/#show"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h8M4 19h8m4-9 6 5-6 5Z"/></svg>
+<h3>Управление показом</h3><p>Плейлисты, быстрый поиск, предпросмотр и смена слайдов.</p></a>
+<a href="/features/#editor"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 10V8h8v2m-4-2v8m-2 0h4"/></svg>
+<h3>Редактор слайдов</h3><p>Текст, фигуры, изображения, темы и появление объектов по шагам.</p></a>
+<a href="/features/#songs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V5l11-2v12M9 9l11-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="15.5" rx="3" ry="2.5"/></svg>
+<h3>Песни и аранжировки</h3><p>Разбивка текста, куплеты, припевы и несколько вариантов одной песни.</p></a>
+<a href="/features/#bible"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14M6 9l2 .2m-2 3L8 12.4M16 9l2-.2m-2 3.5 2-.3"/></svg>
+<h3>Библия</h3><p>Поиск по тексту и ссылке, параллельные переводы и выделение слов.</p></a>
+<a href="/features/#media"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 8 6 4-6 4Z"/></svg>
+<h3>Медиа и звук</h3><p>Видео на фоне, отдельный аудиоплейлист и плавные переходы.</p></a>
+<a href="/features/#screens"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15H3V3h14v3"/><rect x="7" y="7" width="15" height="11" rx="1"/><path d="M14.5 18v3M11 21h7"/></svg>
+<h3>Экраны и слои</h3><p>Отдельный состав изображения для каждого выхода и проверка проекторов.</p></a>
+<a href="/features/#stage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h20v12H2Zm10 12v3m-6 2 6-2 6 2M5 8h6m-6 4h5m5-4 3 2-3 2"/></svg>
+<h3>Экран сцены</h3><p>Текущий и следующий слайды, часы, заметки и подсказки ведущему.</p></a>
+<a href="/features/#messages"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="8"/><path d="M10 2h4m-2 0v3.5M12 9v4.5l3 2M18 8l2-2"/></svg>
+<h3>Таймеры и титры</h3><p>Отсчёт до начала, сообщения зрителям и оверлеи с автоочисткой.</p></a>
+<a href="/features/#automation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18M3 16h18m-14-3v6m10-6v6M12 4v8"/><circle cx="12" cy="8" r="2.5"/></svg>
+<h3>Автоматизация</h3><p>Макросы, таймлайн, расписание, управление по MIDI и локальный API.</p></a>
+<a href="/features/#capture"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M6.7 6.7a7.5 7.5 0 0 0 0 10.6m10.6 0a7.5 7.5 0 0 0 0-10.6M4 4a11.3 11.3 0 0 0 0 16m16 0a11.3 11.3 0 0 0 0-16"/></svg>
+<h3>Запись и трансляция</h3><p>Запись выбранного экрана на диск, настройка звука и эфир по RTMP.</p></a>
+<a href="/features/#files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H5v18h14V8Zm0 0v5h5m-7 3v6m-3-3 3 3 3-3"/></svg>
+<h3>Импорт и перенос</h3><p>PowerPoint, файлы ProPresenter, печать и перенос проекта вместе с медиа.</p></a>
+<a href="/features/#account-tools"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+<h3>Работа с Ekkya</h3><p>Вход через свой профиль, работа без интернета и проверка обновлений.</p></a>
+</div>
+</section>
+
+<section class="download" id="download">
+<div class="wrap split">
+<div class="lead"><h2>Скачать Ekkya Studio</h2>
+<p>Для показа не нужны аккаунт и интернет. В комплекте есть Синодальный перевод, примеры слайдов и два обучающих видео.</p>
+<div class="version">Предварительная сборка {{VERSION}}</div>
+<a class="sums" href="/releases/">Все версии и изменения <svg aria-hidden="true"><use href="#right"/></svg></a>
+<a class="sums" href="/api/v1/updates/SHA256SUMS.txt">Контрольные суммы SHA-256 <svg aria-hidden="true"><use href="#up-right"/></svg></a>
+<a class="sums" href="#migrator">Перейти из ProPresenter <svg aria-hidden="true"><use href="#down"/></svg></a></div>
+<div class="options">
+<article data-os="windows">
+<svg aria-hidden="true"><use href="#os-windows"/></svg>
+<div><h3>Windows</h3><p>Windows 10 и новее · x64</p><small>.exe · {{SIZE_WINDOWS}}</small></div>
+<a class="button" href="{{URL_WINDOWS}}" download aria-label="Скачать для Windows"><svg aria-hidden="true"><use href="#down"/></svg>Скачать</a>
+</article>
+<article data-os="macos">
+<svg aria-hidden="true"><use href="#os-macos"/></svg>
+<div><h3>macOS</h3><p>macOS 13 и новее · Apple silicon и Intel</p><small>.dmg · {{SIZE_MACOS}}</small></div>
+<a class="button" href="{{URL_MACOS}}" download aria-label="Скачать для macOS"><svg aria-hidden="true"><use href="#down"/></svg>Скачать</a>
+</article>
+<article data-os="linux">
+<svg aria-hidden="true"><use href="#os-linux"/></svg>
+<div><h3>Linux</h3><p>x86_64 · сборка для Arch Linux</p><small>.run · {{SIZE_LINUX}}</small></div>
+<a class="button" href="{{URL_LINUX}}" download aria-label="Скачать для Linux"><svg aria-hidden="true"><use href="#down"/></svg>Скачать</a>
+</article>
+</div>
+</div>
+<div class="wrap split" id="migrator">
+<div class="lead">
+<h2>Переход из ProPresenter</h2>
+<p>Ekkya Migrator создаёт отдельный профиль Studio с библиотеками, плейлистами, темами и макетами сцены. Исходные файлы остаются на месте.</p>
+<p>Закройте ProPresenter, выберите папку данных и нажмите «Проверить». Перед первым показом назначьте мониторы и проверьте шрифты, звук и замечания в отчёте.</p>
+<div class="version">Ekkya Migrator {{MIGRATOR}} · без установки</div>
+<a class="sums" href="/migrator/{{MIGRATOR}}/SHA256SUMS.txt" download>Контрольные суммы мигратора <svg aria-hidden="true"><use href="#down"/></svg></a>
+</div>
+<div class="options">
+<article>
+<svg aria-hidden="true"><use href="#os-windows"/></svg>
+<div><h3>Windows</h3><p>Windows 10 и новее · x64</p><small>.exe · {{MIGRATOR_EXE}}</small></div>
+<a class="button" href="/migrator/{{MIGRATOR}}/Ekkya-Migrator-{{MIGRATOR}}-Windows-x64.exe" download aria-label="Скачать Ekkya Migrator для Windows"><svg aria-hidden="true"><use href="#down"/></svg>Скачать</a>
+</article>
+<article>
+<svg aria-hidden="true"><use href="#os-macos"/></svg>
+<div><h3>macOS</h3><p>macOS 13 и новее · Apple silicon и Intel</p><small>.zip с инструкцией · {{MIGRATOR_MAC}}</small></div>
+<a class="button" href="/migrator/{{MIGRATOR}}/Ekkya-Migrator-{{MIGRATOR}}-macOS-Universal.zip" download aria-label="Скачать Ekkya Migrator для macOS"><svg aria-hidden="true"><use href="#down"/></svg>Скачать</a>
+</article>
+<a class="sums" href="/migrator/{{MIGRATOR}}/Ekkya-Migrator-{{MIGRATOR}}-Windows-x64.zip" download>Windows с инструкцией · ZIP · {{MIGRATOR_WIN}} <svg aria-hidden="true"><use href="#down"/></svg></a>
+<p>Сборки без подписи издателя. На Mac нет нотариального заверения Apple. Для переноса на другой компьютер создайте пакет .presenter и откройте его в миграторе.</p>
+</div>
+</div>
+</section>
+<section class="faq wrap split" id="questions">
+<div class="lead"><h2>Перед первым показом</h2><p>Проверьте программу на своём компьютере и подключённых экранах до начала служения.</p></div>
+<div class="answers">
+<details open><summary>Как установить программу?</summary>
+<p><strong>Windows.</strong> Откройте файл .exe и выберите папку. Установщик добавит программу в меню «Пуск».</p>
+<p><strong>macOS.</strong> Откройте образ .dmg и запустите Ekkya Studio Installer. Выберите папку и подтвердите установку.</p>
+<p><strong>Linux.</strong> В свойствах файла .run разрешите выполнение и запустите его. Для графического мастера нужны GTK 3 и PyGObject или KDialog.</p>
+<p>У сборки Windows нет подписи издателя. Сборка для Mac пока без Developer ID и нотариального заверения Apple. Система может заблокировать запуск.</p>
+</details>
+<details><summary>Как обновить установленную версию?</summary><p>Завершите показ и закройте редактор. Скачайте новую сборку и запустите установщик. Он определит прежнюю установку и предложит обновить её. Проверьте путь, если вы переносили программу.</p><p>Начиная с версии 0.2.17 проверить версию и скачать установщик можно в разделе «Настройки → Обновления». Программа не перезапускается сама.</p></details>
+<details><summary>Откроются ли мои презентации?</summary><p>В меню «Файл → Импорт» выберите PowerPoint или файлы ProPresenter. Studio переносит поддерживаемые объекты. Перед показом проверьте шрифты, разметку и медиа. Сложные эффекты и служебные команды могут отличаться.</p><a class="sums" href="/features/#files">Форматы и ограничения <svg aria-hidden="true"><use href="#right"/></svg></a></details>
+<details><summary>Как открыть Библию и добавить перевод?</summary><p>Нажмите «Библия» и установите встроенный Синодальный перевод. Для своих файлов выберите «Параметры → Библии → Импортировать перевод». Поддерживаются открытые пакеты .rvbible, OSIS, Zefania XML и JSON. Файлы остаются у вас.</p></details>
+<details><summary>Можно ли показать два перевода рядом?</summary><p>Выберите стих и нажмите «+» рядом с переводом. Отметьте дополнительный перевод, проверьте подписи в предпросмотре и нажмите «Показать». Если номера различаются, проверьте контекст по тексту главы.</p></details>
+<details><summary>Что даёт вход через Ekkya?</summary><p>Вы подключаете свой профиль команды или личный кабинет. Studio получает имя и название организации. Синхронизация библиотеки с облаком не включается. Для подключения откройте «Настройки → Аккаунт» и подтвердите код в Ekkya.</p><a class="sums" href="/connect/">Войти через Ekkya <svg aria-hidden="true"><use href="#right"/></svg></a></details>
+</div>
+</section>
+</main>
+<footer><div class="wrap"><a href="https://ekkya.ru/" class="brand"><img src="/assets/logo.svg" alt="" width="30" height="30">Ekkya</a>
+<div><span>Проекты документов</span><a href="https://ekkya.ru/privacy">Конфиденциальность</a><a href="https://ekkya.ru/terms">Условия</a><a href="https://ekkya.ru/cookies">Cookie</a></div>
+<a href="/releases/">Версии</a><a href="https://github.com/arcforgelab/presentation-studio">GitHub</a><a href="https://help.ekkya.ru/">Справка Ekkya <svg aria-hidden="true"><use href="#up-right"/></svg></a></div></footer>
+<dialog id="viewer" aria-label="Снимки Ekkya Studio"><button class="exit" aria-label="Закрыть"><svg aria-hidden="true"><use href="#close"/></svg></button>
+<img alt="" id="large"><div class="arrows"><button class="prev" aria-label="Предыдущий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button><span id="label"></span><button class="next" aria-label="Следующий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button></div></dialog>
+</body></html>

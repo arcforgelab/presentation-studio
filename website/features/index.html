@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10092f">
+<title>Все возможности Ekkya Studio</title>
+<meta name="description" content="Посмотрите, как собрать программу служения, вывести стихи и песни, управлять экранами, настроить макросы, записать показ и выйти в эфир. Снимки интерфейса и сочетания клавиш.">
+<meta property="og:title" content="Все возможности Ekkya Studio">
+<meta property="og:description" content="От подготовки песен до трансляции. Найдите нужный инструмент и посмотрите, как им пользоваться.">
+<meta property="og:image" content="https://studio.ekkya.ru/assets/edit.webp">
+<meta property="og:url" content="https://studio.ekkya.ru/features/">
+<link rel="canonical" href="https://studio.ekkya.ru/features/">
+<link rel="icon" href="/assets/logo.svg">
+<link rel="preload" href="/assets/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/studio.css">
+<link rel="stylesheet" href="/assets/features.css">
+<script defer src="/assets/download.js"></script>
+<script defer src="/assets/profile.js"></script>
+<script defer src="/assets/features.js"></script>
+</head>
+<body>
+<a class="skip" href="#catalog">К содержимому</a>
+<svg class="symbols" aria-hidden="true">
+<symbol id="right" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+<symbol id="up-right" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+</svg>
+<div class="banner" id="top">
+<header class="top wrap">
+<a href="/" class="brand"><img src="/assets/logo.svg" width="36" height="36" alt="">Ekkya <span>Studio</span></a>
+<nav aria-label="Разделы сайта"><a href="/">Главная</a><a href="/#download">Скачать</a><a href="/releases/">Версии</a><a class="parent" href="https://ekkya.ru/">Ekkya<svg aria-hidden="true"><use href="#up-right"/></svg></a></nav>
+<a href="/connect/" class="signin" id="account" aria-label="Войти через Ekkya"><span>Войти<span class="long-label"> через Ekkya</span></span><svg aria-hidden="true"><use href="#up-right"/></svg></a>
+</header>
+<div class="intro wrap">
+<div><h1>Возможности Studio</h1>
+<p>От первой репетиции до прямого эфира. Выберите раздел или найдите команду по названию и сочетанию клавиш.</p></div>
+<div class="catalog-download">
+<a id="primary" class="button primary" href="/#download" data-windows="{{URL_WINDOWS}}" data-macos="{{URL_MACOS}}" data-linux="{{URL_LINUX}}"><span>Скачать Studio</span><svg aria-hidden="true"><use href="#right"/></svg></a>
+<a id="alternatives" href="/#download" hidden>Все системы <svg aria-hidden="true"><use href="#right"/></svg></a>
+</div>
+</div>
+</div>
+<main id="catalog" class="wrap">
+<aside>
+<search hidden>
+<label for="query">Поиск по каталогу</label>
+<div class="finder"><svg aria-hidden="true"><use href="#search"/></svg>
+<input type="search" placeholder="Библия, MIDI, .pptx…" id="query" maxlength="120" autocomplete="off" spellcheck="false">
+<button type="button" hidden id="clear" aria-label="Очистить поиск"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+<output id="count" for="query" aria-live="polite"></output>
+</search>
+<details id="sections" open><summary>Разделы</summary>
+<nav aria-label="Разделы каталога">
+<a href="#show">Управление показом</a>
+<a href="#editor">Редактор слайдов</a>
+<a href="#songs">Песни и аранжировки</a>
+<a href="#bible">Библия</a>
+<a href="#media">Медиа и звук</a>
+<a href="#screens">Экраны и слои</a>
+<a href="#stage">Экран сцены</a>
+<a href="#messages">Таймеры и титры</a>
+<a href="#automation">Автоматизация</a>
+<a href="#capture">Запись и трансляция</a>
+<a href="#files">Импорт и перенос</a>
+<a href="#account-tools">Работа с Ekkya</a>
+</nav>
+</details>
+</aside>
+<div id="entries">
+<div hidden id="empty"><h2>Совпадений нет</h2>
+<p>Попробуйте другое слово или сокращение. Поиск понимает названия инструментов на русском и английском.</p>
+<button class="button" type="button">Показать весь каталог</button></div>
+
+<section id="show">
+<header><div><h2>Управление показом</h2><p>Соберите программу в нужном порядке. Во время служения следите за тем, что уже в зале и что предстоит показать.</p></div>
+<a class="shot" href="/assets/show.webp"><img src="/assets/show.webp" alt="Плейлист служения, слайды и предпросмотр зала" width="1906" height="1028"></a></header>
+<div class="tools">
+<article id="playlists" data-terms="library playlists библиотека программа"><h3>Плейлисты служений</h3>
+<p>Добавьте в список песни, чтения, объявления и медиа. Расставьте их по порядку и перемещайте элементы мышью, если план изменится.</p></article>
+<article id="continuous" data-terms="continuous playlist headers"><h3>Непрерывный плейлист</h3>
+<p>Включите непрерывный просмотр в меню «Вид». Следующая презентация видна под предыдущей. Цветные заголовки помогут найти нужную часть служения.</p></article>
+<article id="quick-search" data-terms="quick search поиск слайдов"><h3>Быстрый поиск</h3>
+<p>Нажмите на лупу на панели инструментов. Найдите материал в библиотеке и откройте его, пока в зале остаётся предыдущий слайд.</p></article>
+<article id="operator-views" data-terms="operator views table easy view grid"><h3>Три режима просмотра</h3>
+<p>В меню «Вид → Просмотр слайдов» выберите сетку, лёгкий просмотр или таблицу. Сетка удобна для иллюстраций, таблица помогает ориентироваться по тексту.</p></article>
+<article id="live-control" data-terms="trigger live следующий предыдущий"><h3>Показ с клавиатуры</h3>
+<p>Нажмите миниатюру для вывода, затем переходите между слайдами стрелками <kbd>←</kbd> и <kbd>→</kbd>. Если вводили текст, верните фокус на пульт клавишей <kbd>Esc</kbd>.</p></article>
+<article id="preview" data-terms="live preview monitor"><h3>Монитор оператора</h3>
+<p>В меню «Вид → Предпросмотр» выберите экран для встроенного монитора. Проверяйте изображение зала или сцены с рабочего места.</p></article>
+<article id="clear-layers" data-terms="clear groups"><h3>Очистка по слоям</h3>
+<p>Нажмите <kbd>F2</kbd>, чтобы снять текст и оставить фон, или <kbd>F3</kbd>, чтобы убрать медиа. Для нескольких слоёв сразу настройте группу очистки.</p></article>
+<article id="show-runtime" data-terms="runtime recovery восстановление переподключение"><h3>Отдельный процесс показа</h3>
+<p>При закрытии редактора изображение остаётся на выходах. Откройте редактор снова, чтобы вернуть управление. Для завершения используйте «Статус → … → Остановить показ».</p></article>
+</div>
+</section>
+
+<section id="editor">
+<header><div><h2>Редактор слайдов</h2><p>Создайте объявление с нуля или поправьте готовую презентацию. Оформление текста можно менять вплоть до отдельного слова.</p></div>
+<a class="shot" href="/assets/edit.webp"><img loading="lazy" src="/assets/edit.webp" alt="Блок заголовка и параметры текста в редакторе" width="1906" height="1028"></a></header>
+<div class="tools">
+<article id="canvas" data-terms="slide editor quick edit презентация"><h3>Холст и инспектор</h3>
+<p>Создайте презентацию через <kbd>Ctrl+N</kbd>. Для правки слайда нажмите <kbd>Ctrl+E</kbd>. Перетащите объект на холсте или укажите его координаты и размер справа.</p></article>
+<article id="objects" data-terms="shapes images graphics"><h3>Фигуры и изображения</h3>
+<p>Добавьте подложку под текст, линию или изображение. Настройте цвет заливки, прозрачность и угол поворота в инспекторе объекта.</p></article>
+<article id="rich-text" data-terms="typography font bold italic интервал"><h3>Оформление текста</h3>
+<p>Откройте «Текст» и выделите фразу. Поменяйте её размер, цвет или начертание. Для блока целиком задайте шрифт, выравнивание и расстояние между строками.</p></article>
+<article id="text-fit" data-terms="auto fit shrink масштаб"><h3>Подгонка шрифта</h3>
+<p>В настройке «Масштаб» выберите уменьшение, увеличение или подбор под рамку. Так длинный заголовок поместится в блок без изменения исходного размера шрифта.</p></article>
+<article id="alignment" data-terms="align distribute multi-select"><h3>Несколько объектов сразу</h3>
+<p>Удерживайте <kbd>Shift</kbd> и щёлкайте по объектам. В меню «Упорядочить» выровняйте их или распределите с равными промежутками. Групповую правку можно отменить за один шаг.</p></article>
+<article id="themes" data-terms="theme templates шаблоны"><h3>Темы для презентаций</h3>
+<p>Откройте «Темы» и примените оформление к выбранному слайду или ко всему документу. Текст, исходные изображения и фигуры сохранятся.</p></article>
+<article id="builds" data-terms="build in out animations анимация"><h3>Пошаговое появление</h3>
+<p>Выберите объект и откройте «Построение». Настройте появление и исчезновение. Проверьте порядок шагов, чтобы раскрывать пункты по ходу выступления.</p></article>
+<article id="revisions" data-terms="undo redo сохранение"><h3>Отмена и возврат правок</h3>
+<p>Через «Правка» можно отменить изменение текста вместе с его оформлением. Для сохранения рабочей области нажмите <kbd>Ctrl+Shift+S</kbd>. Сочетание <kbd>Ctrl+S</kbd> возвращает к показу.</p></article>
+</div>
+</section>
+
+<section id="songs">
+<header><div><h2>Песни и аранжировки</h2><p>Подготовьте текст песни один раз. Если на репетиции добавили повтор припева, достаточно поменять порядок групп.</p></div>
+<a class="shot" href="/assets/song.webp"><img loading="lazy" src="/assets/song.webp" alt="Строки куплетов и припевов в редакторе разбивки" width="1906" height="1028"></a></header>
+<div class="tools">
+<article id="lyrics" data-terms="lyrics text import"><h3>Из текста в слайды</h3>
+<p>Откройте «Файл → Импорт» и выберите текст. После импорта проверьте границы слайдов и примените тему, чтобы все куплеты выглядели одинаково.</p></article>
+<article id="reflow" data-terms="reflow рефлоу разбиение перенос строк"><h3>Разбивка строк</h3>
+<p>Нажмите <kbd>Ctrl+R</kbd>. В редакторе разбивки слева виден текст песни, справа — слайды. Перенесите строки и проверьте результат по миниатюрам.</p></article>
+<article id="song-groups" data-terms="groups labels verse chorus bridge"><h3>Куплеты, припевы и бриджи</h3>
+<p>Откройте «Порядок групп» и объедините слайды с общим названием. Переименуйте группу один раз, чтобы изменить её во всех последовательностях песни.</p></article>
+<article id="arrangements" data-terms="arrangements порядок групп повторы"><h3>Варианты исполнения</h3>
+<p>Создайте последовательность «Куплет 1 → Припев → Куплет 2 → Припев». Сохраните и выберите нужный вариант. Слайды в исходной песне останутся на своих местах.</p></article>
+</div>
+</section>
+
+<section id="bible">
+<header><div><h2>Библия</h2><p>Найдите нужное место во время проповеди. Проверьте соседние стихи в тексте главы, затем отправьте отрывок на экран.</p></div>
+<a class="shot" href="/assets/bible.webp"><img loading="lazy" src="/assets/bible.webp" alt="Выбор книги, главы и стиха рядом с текстом главы" width="1906" height="1028"></a></header>
+<div class="tools">
+<article id="bible-import" data-terms="bible scripture rvbible osis usx xml zefania json rst nrt uzlb русский узбекский"><h3>Переводы на разных языках</h3>
+<p>Установите встроенный Синодальный перевод или выберите «Параметры → Библии → Импортировать перевод». Можно открыть несколько файлов .rvbible, OSIS, Zefania XML или JSON. Поддерживаются открытые пакеты.</p></article>
+<article id="books" data-terms="навигация сетка"><h3>Книга, глава, стих</h3>
+<p>На вкладке «Книги» выберите книгу в цветной сетке, затем главу и номер стиха. Слева виден контекст всей главы. Для вывода нажмите «Показать».</p></article>
+<article id="reference" data-terms="verse lookup найти цитата"><h3>Поиск по ссылке и словам</h3>
+<p>Введите <strong>Ин 3:16–18</strong> в поле ссылки или знакомую фразу в поиск и нажмите <kbd>Enter</kbd>. Поиск по установленным переводам работает без сети.</p></article>
+<article id="ranges" data-terms="range страницы листать"><h3>Диапазоны стихов</h3>
+<p>Выберите первый стих, затем щёлкните последний с <kbd>Shift</kbd>. Можно также нажать «Диапазон». Стрелки около миниатюры листают страницы длинного отрывка.</p></article>
+<article id="parallel" data-terms="parallel несколько сравнение"><h3>Переводы рядом</h3>
+<p>Нажмите «+» у названия перевода и добавьте параллельный текст. Издания сопоставляются по книге, главе и номеру стиха. Если номера нет, Studio покажет пропуск.</p></article>
+<article id="verse-style" data-terms="форматирование подпись размер тень контур шрифт"><h3>Отдельное оформление стиха и ссылки</h3>
+<p>Откройте «Оформление». Передвиньте и растяните блоки стиха, ссылки и перевода. Для каждого настройте шрифт, интервалы, тень и контур. Сохраните стиль или примените его только к отрывку.</p>
+<a class="shot extra" href="/assets/style.webp"><img loading="lazy" src="/assets/style.webp" alt="Настройка стиля библейского слайда" width="1906" height="1028"></a></article>
+<article id="highlights" data-terms="highlight маркер цвет полужирный курсив"><h3>Выделение слов</h3>
+<p>Нажмите карандаш рядом с заголовком главы. Отметьте нужные слова и задайте выделение. Повторный щелчок снимает отметку. Текст самого перевода остаётся без изменений.</p></article>
+<article id="references" data-terms="favourites history закладки"><h3>Избранное и история</h3>
+<p>Нажмите сердечко, чтобы сохранить место вместе с переводом. В «Истории» можно вернуться к ранее показанным местам и быстро повторить чтение.</p></article>
+<article id="verse-slides" data-terms="библейский слайд плейлист"><h3>Подготовка чтения заранее</h3>
+<p>В «Сохранить как…» выберите новую презентацию, вставку в существующую или плейлист. Если нужно сразу выводить стих нажатием миниатюры, откройте вкладку «Слайды».</p></article>
+</div>
+</section>
+
+<section id="media">
+<header><div><h2>Медиа и звук</h2><p>Оставьте видео на фоне, меняйте слова над ним и управляйте музыкой отдельно. У каждого канала своё воспроизведение.</p></div></header>
+<div class="tools">
+<article id="media-bin" data-terms="media bin backgrounds картинки"><h3>Медиатека</h3>
+<p>Откройте медиатеку через <kbd>Ctrl+Shift+V</kbd>. Добавьте местные изображения, видео и звуковые файлы. Используйте фильтр, чтобы быстро найти нужный фон.</p></article>
+<article id="background" data-terms="background foreground video loop"><h3>Независимый фон</h3>
+<p>Запустите фон из медиатеки, затем показывайте слайды с прозрачным фоном. При смене строк песни видео продолжит идти. Чтобы оставить только фон, нажмите <kbd>F2</kbd>.</p></article>
+<article id="audio" data-terms="audio playlists музыка"><h3>Аудиоплейлисты</h3>
+<p>Нажмите <kbd>Ctrl+Shift+A</kbd>. Создайте папки и плейлисты, добавьте записи, настройте плавность смены. Подготовьте отдельную подборку до начала служения.</p></article>
+<article id="transport" data-terms="play pause seek transport"><h3>Пауза и перемотка</h3>
+<p>Под монитором оператора приостановите ролик, вернитесь к нужному фрагменту и продолжите воспроизведение. Фон, музыка и объявления управляются раздельно.</p></article>
+<article id="transitions" data-terms="cut dissolve crossfade fade"><h3>Переходы</h3>
+<p>Для слайдов и медиа отдельно выберите мгновенную или плавную смену и длительность. Например, меняйте слова сразу, а фон — плавно.</p></article>
+</div>
+</section>
+
+<section id="screens">
+<header><div><h2>Экраны и слои</h2><p>Подайте разные изображения на проектор, сценический монитор и окно для записи. Для каждого выхода можно выбрать, что зритель увидит поверх фона.</p></div>
+<a class="shot" href="/assets/screens.webp"><img loading="lazy" src="/assets/screens.webp" alt="Выходы зрительного зала и сцены в конфигурации экранов" width="1906" height="1028"></a></header>
+<div class="tools">
+<article id="multiple-displays" data-terms="multiple screens outputs multi-screen дисплеи"><h3>Несколько выходов</h3>
+<p>Откройте «Экраны → Настроить экраны…». Добавьте выходы зала и сцены и проверьте назначение дисплеев. Для зала и сцены есть отдельные кнопки включения.</p></article>
+<article id="windowed" data-terms="windowed output репетиция"><h3>Репетиция в окнах</h3>
+<p>В меню «Окно → Новый вывод в окне» выберите экран зала или сцены. Откройте оба окна на одном компьютере, чтобы проверить программу до подключения проекторов.</p></article>
+<article id="looks" data-terms="looks audience layers пресеты"><h3>Виды зала</h3>
+<p>Откройте «Вид зала». Оставьте текст и фон на главном экране, скройте ненужные слои на другом. Сохраните набор и вызовите его, когда изменится состав показа.</p>
+<a class="shot extra" href="/assets/looks.webp"><img loading="lazy" src="/assets/looks.webp" alt="Выбор видимых слоёв для экрана зала" width="1906" height="1028"></a></article>
+<article id="announcements" data-terms="announcements layer"><h3>Отдельные объявления</h3>
+<p>Отправьте слайд в слой объявлений. В видах зала выберите, на каких выходах его показывать. Снимайте объявление отдельно от основной презентации.</p></article>
+<article id="masks" data-terms="masks проекция"><h3>Маски экранов</h3>
+<p>Подготовьте слайд как маску и назначьте её нужному выходу через вид зала. Проверьте закрытые участки на реальном проекторе до показа.</p></article>
+<article id="patterns" data-terms="test patterns тестовая сетка калибровка"><h3>Проверка проекторов</h3>
+<p>Включите «Вид → Тестовые паттерны» и выберите экран. Настройте сетку и проверьте, не обрезаются ли края изображения. Выключите паттерн, чтобы вернуться к показу.</p></article>
+</div>
+</section>
+
+<section id="stage">
+<header><div><h2>Экран сцены</h2><p>Дайте музыкантам следующую строку, а спикеру — заметки и оставшееся время. На экране зала сохранится обычная презентация.</p></div>
+<a class="shot" href="/assets/stage.webp"><img loading="lazy" src="/assets/stage.webp" alt="Редактор макета сцены с текущим и следующим слайдами" width="1906" height="1028"></a></header>
+<div class="tools">
+<article id="stage-layout" data-terms="stage display layouts"><h3>Макеты сцены</h3>
+<p>В меню «Экраны» откройте редактор схем. Расположите блоки на холсте и нажмите «Применить». В панели <kbd>Alt+S</kbd> назначьте макет сценическому экрану.</p></article>
+<article id="next-slide" data-terms="current next slide lyrics"><h3>Текущий и следующий слайды</h3>
+<p>В редакторе сцены добавьте два блока, затем выберите для них текущий и следующий слайды. Можно показать только текст или снимок с оформлением.</p></article>
+<article id="notes" data-terms="speaker notes slide label"><h3>Заметки для выступающего</h3>
+<p>Добавьте в макет заметки или название слайда. Спикер увидит подсказку к текущей части выступления отдельно от текста для зала.</p></article>
+<article id="stage-clock" data-terms="clock countdown stage timer"><h3>Часы и таймеры</h3>
+<p>Разместите в макете местное время и выбранные таймеры. Можно одновременно видеть, сколько идёт выступление и сколько осталось до конца.</p></article>
+<article id="stage-message" data-terms="stage messages presenter подсказка"><h3>Сообщение ведущему</h3>
+<p>Откройте «Сцена» через <kbd>Alt+S</kbd>, введите сообщение и отправьте его на сценический экран с блоком сообщений. После прочтения уберите подсказку той же панелью.</p></article>
+</div>
+</section>
+
+<section id="messages">
+<header><div><h2>Таймеры и титры</h2><p>Покажите зрителям время до начала, напомните о встрече или выведите имя выступающего поверх презентации.</p></div>
+<a class="shot" href="/assets/timers.webp"><img loading="lazy" src="/assets/timers.webp" alt="Запущенный обратный отсчёт в панели таймеров" width="1906" height="1028"></a></header>
+<div class="tools">
+<article id="countdown" data-terms="countdown timers"><h3>Обратный отсчёт</h3>
+<p>Нажмите <kbd>Ctrl+Shift+C</kbd> и раскройте строку таймера. Для пяти минут введите <strong>5</strong>, для пяти секунд — <strong>0:05</strong>. Запустите таймер, приостановите или сбросьте его.</p></article>
+<article id="clock-time" data-terms="countdown to time"><h3>Отсчёт до времени</h3>
+<p>Выберите режим отсчёта до заданного времени и укажите местное время начала. Таймер сам определит, сколько осталось до встречи.</p></article>
+<article id="elapsed" data-terms="elapsed stopwatch count up секундомер"><h3>Прошедшее время</h3>
+<p>Выберите «Прошедшее время» для отсчёта вверх. Задайте начало и при необходимости предел. Оставьте конечное значение пустым для счёта без остановки.</p></article>
+<article id="tokens" data-terms="messages countdown token плашка"><h3>Сообщения с таймером</h3>
+<p>Нажмите <kbd>Ctrl+M</kbd>. Напишите «Начало через», вставьте значение таймера и выберите тему. Числа в сообщении будут обновляться во время показа.</p></article>
+<article id="overlays" data-terms="overlays props lower thirds логотип титр"><h3>Оверлеи и коллекции</h3>
+<p>Откройте панель <kbd>Ctrl+Shift+P</kbd>. Создайте коллекцию и добавьте оверлей с подписью или логотипом. Включайте его поверх разных слайдов.</p></article>
+<article id="auto-clear" data-terms="auto clear автоматическое скрытие"><h3>Автоочистка</h3>
+<p>Для сообщения или оверлея укажите время показа. Подпись исчезнет сама, даже если оператор в этот момент переключает слайды.</p></article>
+</div>
+</section>
+
+<section id="automation">
+<header><div><h2>Автоматизация</h2><p>Свяжите несколько действий с одной кнопкой или настройте их запуск по времени. Например, покажите до начала встречи цикл из четырёх объявлений.</p></div>
+<a class="shot" href="/assets/automation.webp"><img loading="lazy" src="/assets/automation.webp" alt="Воспроизведение таймлайна с четырьмя объявлениями" width="1906" height="1028"></a></header>
+<div class="tools">
+<article id="macros" data-terms="macros triggers команды"><h3>Макросы</h3>
+<p>Откройте «Дополнительно → Макросы и таймлайн». Создайте макрос и добавьте действия в нужном порядке. Сохраните изменения. Для быстрого запуска откройте панель <kbd>Ctrl+Shift+M</kbd>.</p></article>
+<article id="timeline" data-terms="timeline loop playback зациклить"><h3>Таймлайн из презентации</h3>
+<p>Выберите презентацию, на вкладке «Таймлайн» задайте длительность слайда в пять секунд и нажмите «Из презентации». Включите повтор, сохраните и нажмите «Пуск».</p></article>
+<article id="events" data-terms="cues actions события"><h3>События по секундам</h3>
+<p>Раскройте событие на таймлайне. Уточните время и добавьте действия. Во время репетиции поставьте последовательность на паузу и продолжите с той же позиции.</p></article>
+<article id="calendar" data-terms="schedule calendar календарь"><h3>Запуск по расписанию</h3>
+<p>На вкладке «Расписание» добавьте макрос и укажите местную дату и время. Это разовый запуск. Оставьте компьютер включённым, а процесс показа — работающим.</p></article>
+<article id="midi" data-terms="midi миди note on controller контроллер"><h3>Входящие команды MIDI</h3>
+<p>В разделе «Настройки → Устройства» добавьте MIDI-вход. В карте из 32 назначений свяжите ноты с действиями, например с запуском и сбросом таймера. Поддерживаются входящие Note On.</p></article>
+<article id="local-api" data-terms="http api local localhost loopback интеграции"><h3>Локальный API</h3>
+<p>Приложение на этом компьютере может запросить состояние экранов, слайды и миниатюры, запустить слайд или очистить слой. Реализована часть команд HTTP API. Доступ ограничен адресом 127.0.0.1.</p></article>
+</div>
+</section>
+
+<section id="capture">
+<header><div><h2>Запись и трансляция</h2><p>Выберите один из настроенных экранов. Сохраните выступление или передайте изображение со звуком на сервер трансляции.</p></div>
+<a class="shot" href="/assets/capture.webp"><img loading="lazy" src="/assets/capture.webp" alt="Источник сигнала, кодек и качество записи в настройках захвата" width="1906" height="1028"></a></header>
+<div class="tools">
+<article id="recording" data-terms="capture recording h264 h.264 файл"><h3>Запись на диск</h3>
+<p>Откройте «Экраны → Настройки захвата». Выберите источник, «Диск», папку и кодек. Запишите короткий отрывок, остановите запись и проверьте полученный файл.</p></article>
+<article id="rtmp" data-terms="live streaming стрим прямой эфир"><h3>Трансляция RTMP</h3>
+<p>Выберите RTMP, введите адрес сервера и ключ потока. Если нужен архив, включите «Сохранять локальную копию». Проверьте сигнал на своём сервисе до начала эфира.</p></article>
+<article id="encoding" data-terms="битрейт качество fps preset"><h3>Качество и предустановки</h3>
+<p>Подберите разрешение, частоту кадров и битрейт под нагрузку на компьютер и скорость сети. Сохраните параметры как предустановку. Ключ потока нужно вводить отдельно.</p></article>
+<article id="routing" data-terms="audio matrix stereo аудио микшер"><h3>Стереозвук</h3>
+<p>В настройках захвата откройте «Аудио → Маршрутизация». Отметьте, куда направить левый и правый каналы. Проверьте оба канала по пробной записи.</p></article>
+</div>
+</section>
+
+<section id="files">
+<header><div><h2>Импорт и перенос</h2><p>Перенесите презентации с другого компьютера или подготовьте раздаточные материалы. Сверьте импортированные слайды с оригиналами перед показом.</p></div></header>
+<div class="tools">
+<article id="powerpoint" data-terms="power point pptx импорт презентаций пауэрпоинт powerpoint"><h3>Два способа открыть PowerPoint</h3>
+<p>В «Файл → Импорт» откройте .pptx как редактируемые текст, простые фигуры и изображения либо как плоские снимки. Оба способа используют конвертер Studio. Сложные объекты и эффекты могут отличаться.</p></article>
+<article id="propresenter" data-terms="protheme proplaylist pro propresenter пропрезентер"><h3>Материалы ProPresenter</h3>
+<p>Импортируйте поддерживаемые данные из .pro, .proTheme и .proPlaylist. Проверьте порядок, медиа и оформление. Совместимость с отдельными версиями и действиями ограничена.</p></article>
+<article id="configuration" data-terms="настройки экрана импорт конфигурации"><h3>Перенос настроек показа</h3>
+<p>Найдите команду «Импорт конфигурации». Укажите папку документов с настройками, чтобы перенести поддерживаемые макеты сцены и таймеры. Выходы включите сами после проверки.</p></article>
+<article id="workspace" data-terms="portable bundle presenter рабочее пространство"><h3>Проект вместе с медиа</h3>
+<p>В «Настройки → Импорт» выберите «Переносимое пространство». Пакет .presenter собирает документы, медиа, настройки сцены и сохранённые исходные файлы.</p></article>
+<article id="export" data-terms="export png текст оригиналы"><h3>Экспорт слайдов и текста</h3>
+<p>В меню «Файл → Экспорт» сохраните текст или изображения слайдов. Через «Исходные файлы импорта» можно получить сохранённые оригиналы, например исходный PowerPoint.</p></article>
+<article id="printing" data-terms="print handout pdf раздаточные"><h3>Печать и PDF</h3>
+<p>Нажмите <kbd>Ctrl+P</kbd>. Разместите по 1, 2 или 4 слайда на странице, добавьте заметки и откройте печать в браузере. Там же можно выбрать сохранение в PDF, если оно доступно.</p></article>
+</div>
+</section>
+
+<section id="account-tools">
+<header><div><h2>Работа с Ekkya</h2><p>Показывайте локальные материалы без сети. Интернет нужен для входа в учётную запись и получения новых версий программы.</p></div></header>
+<div class="tools">
+<article id="offline" data-terms="оффлайн offline demo sample уроки"><h3>Первые шаги без интернета</h3>
+<p>В «Справке» загрузите пробный контент и откройте обучающие видео. Примеры, два урока и Синодальный перевод уже есть в комплекте.</p></article>
+<article id="command-search" data-terms="command palette hotkeys клавиши shortcuts"><h3>Поиск команд</h3>
+<p>Нажмите <kbd>Ctrl+Shift+K</kbd> и введите название команды на русском или английском. Удобно, если вы помните действие, но забыли, в каком оно меню.</p></article>
+<article id="login" data-terms="авторизация организация аккаунт профиль"><h3>Вход через Ekkya</h3>
+<p>В «Настройки → Аккаунт» начните вход. В браузере выберите профиль команды или личный кабинет и подтвердите код. Studio получит имя и организацию. Библиотека останется на компьютере.</p>
+<a class="sums" href="/connect/">Подключить профиль <svg aria-hidden="true"><use href="#right"/></svg></a></article>
+<article id="updates" data-terms="update установка версия скачать"><h3>Проверка обновлений</h3>
+<p>С версии 0.2.17 откройте «Настройки → Обновления» и нажмите «Проверить». Studio сверит подпись сведений о выпуске и проверит скачанный файл. Запускайте установщик после завершения показа.</p>
+<a class="sums" href="/#download">Скачать установщик <svg aria-hidden="true"><use href="#right"/></svg></a></article>
+</div>
+</section>
+<div class="footnote"><h2>Перед первым служением</h2>
+<p>Это предварительная сборка. Проверьте свои презентации, оборудование, звук и трансляцию на репетиции. Для эфира доступен RTMP. Подключение камер, NDI, SDI, DMX, Resi, SongSelect и Planning Center в эту сборку не входят.</p>
+<a class="sums" href="/#questions">Установка и частые вопросы <svg aria-hidden="true"><use href="#right"/></svg></a></div>
+</div>
+</main>
+<a id="back-to-search" href="#catalog" hidden aria-label="К поиску и разделам"><svg aria-hidden="true"><use href="#right"/></svg></a>
+<footer><div class="wrap"><a href="/" class="brand"><img src="/assets/logo.svg" alt="" width="30" height="30">Ekkya <span>Studio</span></a>
+<div><a href="/#download">Скачать</a><a href="/#questions">Вопросы</a><a href="https://help.ekkya.ru/">Справка Ekkya</a></div>
+<a href="#top">Наверх ↑</a></div></footer>
+<dialog id="viewer" aria-label="Снимки Ekkya Studio"><button class="exit" aria-label="Закрыть"><svg aria-hidden="true"><use href="#close"/></svg></button>
+<img alt="" id="large"><div class="arrows"><button class="prev" aria-label="Предыдущий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button><span id="label"></span><button class="next" aria-label="Следующий снимок"><svg aria-hidden="true"><use href="#right"/></svg></button></div></dialog>
+</body></html>

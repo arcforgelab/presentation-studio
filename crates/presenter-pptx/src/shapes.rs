@@ -100,6 +100,8 @@ fn rect(xfrm: Node<'_, '_>, map: Transform) -> Result<Rect> {
 }
 fn object(name: &str, rect: Rect, rotation: f32, content: ObjectContent) -> SlideObject {
     SlideObject {
+        builds: Default::default(),
+        appearance: Default::default(),
         id: new_id(),
         name: name.into(),
         rect,
@@ -271,6 +273,58 @@ impl Context<'_> {
             let shape_kind = match geometry {
                 Some("ellipse") => ShapeKind::Ellipse,
                 Some("line") => ShapeKind::Line,
+                Some("roundRect") => ShapeKind::RoundedRectangle { radius: 17 },
+                Some("triangle") => ShapeKind::Triangle,
+                Some("rtTriangle") => ShapeKind::RightTriangle,
+                Some("diamond") => ShapeKind::Diamond,
+                Some("pentagon") => ShapeKind::Polygon { sides: 5 },
+                Some("hexagon") => ShapeKind::Polygon { sides: 6 },
+                Some("heptagon") => ShapeKind::Polygon { sides: 7 },
+                Some("octagon") => ShapeKind::Polygon { sides: 8 },
+                Some("decagon") => ShapeKind::Polygon { sides: 10 },
+                Some("dodecagon") => ShapeKind::Polygon { sides: 12 },
+                Some("rightArrow") => ShapeKind::Arrow,
+                Some("leftRightArrow") => ShapeKind::DoubleArrow,
+                Some("star4") => ShapeKind::Star {
+                    points: 4,
+                    depth: 40,
+                },
+                Some("star5") => ShapeKind::Star {
+                    points: 5,
+                    depth: 38,
+                },
+                Some("star6") => ShapeKind::Star {
+                    points: 6,
+                    depth: 58,
+                },
+                Some("star7") => ShapeKind::Star {
+                    points: 7,
+                    depth: 55,
+                },
+                Some("star8") => ShapeKind::Star {
+                    points: 8,
+                    depth: 60,
+                },
+                Some("star10") => ShapeKind::Star {
+                    points: 10,
+                    depth: 60,
+                },
+                Some("star12") => ShapeKind::Star {
+                    points: 12,
+                    depth: 60,
+                },
+                Some("star16") => ShapeKind::Star {
+                    points: 16,
+                    depth: 65,
+                },
+                Some("star24") => ShapeKind::Star {
+                    points: 24,
+                    depth: 70,
+                },
+                Some("star32") => ShapeKind::Star {
+                    points: 32,
+                    depth: 70,
+                },
                 Some("rect") | None => {
                     if kind == "cxnSp" {
                         ShapeKind::Line
@@ -285,6 +339,16 @@ impl Context<'_> {
                     ShapeKind::Rectangle
                 }
             };
+            if shape_kind.is_extended()
+                && sppr
+                    .and_then(|n| child(n, "prstGeom"))
+                    .and_then(|n| child(n, "avLst"))
+                    .is_some_and(|n| n.children().any(|c| c.is_element()))
+            {
+                self.warn(
+                    "Custom preset adjustments are approximated using the default editable shape",
+                );
+            }
             if sppr.is_some_and(|n| child(n, "custGeom").is_some()) {
                 self.warn("Custom shape geometry is approximated by an editable rectangle");
             }

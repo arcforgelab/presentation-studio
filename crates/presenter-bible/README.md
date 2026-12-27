@@ -1,8 +1,8 @@
 # Offline Bible library
 
-This module stores translations supplied by the user. It bundles no real Bible
-translation or other licensed text. All test fixtures contain invented text.
-It requires no network access or background service.
+This module stores user-supplied translations and offers an optional offline installation of the public-domain Russian Synodal Bible. See [the source notice](assets/RUSSYN.md). No service account or network request is needed. The built-in edition is installed only on demand. An existing edition under the same identifier is preserved.
+
+Use `BibleLibrary::install_synodal` for the local edition. `index` supplies books, chapters and their actual verse numbers in source order. `adjacent` crosses chapter and book boundaries.
 
 ## API
 
@@ -20,6 +20,34 @@ It requires no network access or background service.
 - `Verse { book, chapter, verse, text }.reference()` returns `Book 1:2`.
 
 ## Supported sources
+
+**RVBible packages** are detected by the ZIP header. The file picker accepts
+`.rvbible` and allows several local files to be queued. Each edition is
+validated before the database transaction starts. An invalid archive leaves
+the previous translation and search entries in place. The edition identifier
+comes from the abbreviation in `rvmetadata.xml`.
+
+- SQLite packages use one unprotected `.sqlite3` file with the tables
+  `ZBIBLE`, `ZBOOK`, `ZCHAPTER` and `ZVERSE`. The reader uses an isolated
+  read-only connection in memory. Empty placeholders are omitted and
+  subsequent verse numbers are preserved.
+- USX packages use `metadata.xml` and one XML file per book in `USX/` or
+  `USX_1/`. The catalog determines the order. Identical mirrored parts are
+  read once. Conflicting copies, missing books and unsupported verse ranges
+  fail the import. Headings and editorial notes are excluded from verse text.
+- Only unprotected local editions with license type 0 are supported. If an
+  offline permission file is present it must allow offline use. The importer
+  reads data in memory and never extracts archive paths to the filesystem.
+  Up to 512 entries, 96 MiB of expanded data and 8 MiB per XML part are allowed.
+- The 66-book SQLite layout and recognized USX codes share reference aliases
+  with the bundled translation. Uzbek apostrophes are normalized for lookup.
+  The original spelling is kept for display. Numbering can still vary by
+  edition. A missing number is never assigned text from another verse.
+
+Run `cargo test --locked -p presenter-bible` for the synthetic fixtures.
+For local editions with John 3:16–18, run
+`cargo run --locked -p presenter-bible --example check_editions -- PATH...`.
+This example uses an isolated temporary library and prints counts only.
 
 **Zefania XML:** `XMLBIBLE / BIBLEBOOK / CHAPTER / VERS`. Translation ID comes
 from `bibleid` or `INFORMATION/identifier`; name comes from `biblename`, `title`

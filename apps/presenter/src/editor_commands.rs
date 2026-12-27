@@ -5,6 +5,13 @@ use super::*;
 pub(super) struct ViewState {
     pub zoom: f32,
     pub pan: egui::Vec2,
+    pub rulers: bool,
+    pub guides: bool,
+    pub theme_guides: bool,
+    pub transparent: bool,
+    pub inline: Option<String>,
+    pub inline_focus: bool,
+    pub notes: bool,
     pub grid: bool,
     pub snap: bool,
     pub grid_size: f32,
@@ -18,6 +25,13 @@ impl Default for ViewState {
         Self {
             zoom: 1.0,
             pan: egui::Vec2::ZERO,
+            rulers: true,
+            guides: true,
+            theme_guides: true,
+            transparent: false,
+            inline: None,
+            inline_focus: false,
+            notes: false,
             grid: false,
             snap: false,
             grid_size: 20.0,
@@ -56,6 +70,9 @@ pub(crate) enum ObjectAction {
     FillSlide,
     ResetRotation,
     ToggleVisible,
+    ToggleLocked,
+    MirrorVertical,
+    MirrorHorizontal,
     Nudge(f32, f32),
     DistributeHorizontal,
     DistributeVertical,
@@ -68,10 +85,18 @@ pub(super) fn apply_object_action(
     if index >= slide.objects.len() {
         return None;
     }
+    if slide.objects[index].appearance.locked
+        && !matches!(
+            action,
+            ObjectAction::ToggleLocked | ObjectAction::ToggleVisible | ObjectAction::Duplicate
+        )
+    {
+        return Some(index);
+    }
     match action {
         ObjectAction::Duplicate => {
             let mut object = slide.objects[index].clone();
-            object.id = new_id();
+            object.renew_id();
             object.rect.x += 20.0;
             object.rect.y += 20.0;
             slide.objects.insert(index + 1, object);
@@ -115,6 +140,13 @@ pub(super) fn apply_object_action(
                 }
                 ObjectAction::ResetRotation => object.rotation = 0.0,
                 ObjectAction::ToggleVisible => object.visible = !object.visible,
+                ObjectAction::ToggleLocked => object.appearance.locked = !object.appearance.locked,
+                ObjectAction::MirrorHorizontal => {
+                    object.appearance.flip_horizontal = !object.appearance.flip_horizontal
+                }
+                ObjectAction::MirrorVertical => {
+                    object.appearance.flip_vertical = !object.appearance.flip_vertical
+                }
                 ObjectAction::Nudge(x, y) => {
                     object.rect.x += x;
                     object.rect.y += y;
@@ -140,6 +172,9 @@ pub(super) fn normalize_selection(
 ) {
     if state.selection_slide != scope {
         state.selected_ids.clear();
+        state.inline = None;
+        state.inline_focus = false;
+        state.drag_origins.clear();
         state.selection_slide = scope.into();
     }
     state
@@ -164,7 +199,15 @@ pub(super) fn apply_selection_action(
         .filter(|object| ids.contains(&object.id))
         .map(|object| object.id.clone())
         .collect();
-    if selected.is_empty() {
+    if selected.is_empty()
+        || !matches!(
+            action,
+            ObjectAction::ToggleLocked | ObjectAction::ToggleVisible | ObjectAction::Duplicate
+        ) && slide
+            .objects
+            .iter()
+            .any(|o| o.appearance.locked && selected.contains(&o.id))
+    {
         return selected;
     }
     match action {
@@ -177,7 +220,7 @@ pub(super) fn apply_selection_action(
                 .collect();
             selected.clear();
             for mut object in copies {
-                object.id = new_id();
+                object.renew_id();
                 object.rect.x += 20.0;
                 object.rect.y += 20.0;
                 selected.push(object.id.clone());
@@ -287,6 +330,25 @@ pub(super) fn apply_selection_action(
 }
 
 impl App {
+    pub(crate) fn editor_clipboard_text(ctx: &egui::Context) -> Option<String> {
+        let state = ViewState::load(ctx);
+        let text = state
+            .clipboard
+            .iter()
+            .filter_map(|o| {
+                if let ObjectContent::Text { text } = &o.content {
+                    Some(text.text.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        if text.is_empty() {
+            None
+        } else {
+            Some(text.join("\n"))
+        }
+    }
     pub(crate) fn editor_has_clipboard(ctx: &egui::Context) -> bool {
         !ViewState::load(ctx).clipboard.is_empty()
     }
@@ -361,7 +423,7 @@ impl App {
         if ids.is_empty() {
             return;
         }
-        let before = self.workspace.clone();
+        let before = self.edit_step(self.workspace.clone());
         let original = self.slide().cloned();
         let slide = &mut self.workspace.presentations[self.selected_presentation].slides
             [self.selected_slide];
@@ -373,12 +435,7 @@ impl App {
         state.selected_ids = selected;
         state.store(ctx);
         if self.slide() != original.as_ref() {
-            self.undo.push(before);
-            if self.undo.len() > 80 {
-                self.undo.remove(0);
-            }
-            self.redo.clear();
-            self.dirty = true;
+            self.record_step(before);
         }
     }
     pub(crate) fn editor_copy(&self, ctx: &egui::Context) {
@@ -411,7 +468,7 @@ impl App {
         state.selected_ids.clear();
         state.selection_slide = scope;
         for mut object in state.clipboard.clone() {
-            object.id = new_id();
+            object.renew_id();
             object.rect.x += 20.0;
             object.rect.y += 20.0;
             state.selected_ids.push(object.id.clone());
@@ -421,6 +478,20 @@ impl App {
         state.store(ctx);
     }
     pub(crate) fn editor_insert_text(&mut self) {
+        if self.ui_state.desktop_layout
+            && let Some(s) = self.slide()
+        {
+            let mut item = Self::empty_slide("", s.width, s.height, 0)
+                .objects
+                .remove(0);
+            item.rect.x = s.width * 0.25;
+            item.rect.width = s.width * 0.5;
+            item.rect.y = s.height * 0.42;
+            item.rect.height = s.height * 0.16;
+            item.name = self.tr("Text", "Текст").into();
+            self.editor_insert_object(item);
+            return;
+        }
         let object = Slide::text(
             self.tr("Text", "Текст"),
             self.tr("New text", "Новый текст"),
@@ -430,7 +501,7 @@ impl App {
         .remove(0);
         self.editor_insert_object(object);
     }
-    fn editor_insert_object(&mut self, object: SlideObject) {
+    pub(super) fn editor_insert_object(&mut self, object: SlideObject) {
         if self.slide().is_none() {
             return;
         }
@@ -441,30 +512,67 @@ impl App {
         self.selected_object = Some(slide.objects.len() - 1);
     }
     pub(crate) fn editor_insert_shape(&mut self, kind: ShapeKind) {
-        let name = match kind {
-            ShapeKind::Rectangle => self.tr("Rectangle", "Прямоугольник"),
-            ShapeKind::Ellipse => self.tr("Ellipse", "Эллипс"),
-            ShapeKind::Line => self.tr("Line", "Линия"),
+        let name = shapes::name(&kind, self.workspace.language == "ru");
+        let stroke_width = if kind.closed() { 0.0 } else { 4.0 };
+        let rect = if self.ui_state.desktop_layout
+            && let Some(s) = self.slide()
+        {
+            let d = (s.height / 6.).min(s.width / 2.);
+            presenter_core::Rect {
+                x: (s.width - d) / 2.,
+                y: (s.height - d) / 2.,
+                width: d,
+                height: d,
+            }
+        } else {
+            presenter_core::Rect {
+                x: 400.,
+                y: 250.,
+                width: 600.,
+                height: 300.,
+            }
         };
         self.editor_insert_object(SlideObject {
+            builds: Default::default(),
+            appearance: Default::default(),
             fill: None,
             id: new_id(),
             name: name.into(),
-            rect: presenter_core::Rect {
-                x: 400.0,
-                y: 250.0,
-                width: 600.0,
-                height: 300.0,
-            },
+            rect,
             rotation: 0.0,
             visible: true,
             content: ObjectContent::Shape {
                 shape: kind,
-                fill: [64, 127, 204, 255],
+                fill: if self.ui_state.desktop_layout {
+                    [30, 144, 255, 255]
+                } else {
+                    [64, 127, 204, 255]
+                },
                 stroke: [255; 4],
-                stroke_width: if kind == ShapeKind::Line { 4.0 } else { 0.0 },
+                stroke_width,
             },
         });
+    }
+    pub(super) fn editor_draw(&mut self, ctx: &egui::Context) {
+        if let Some(slide) = self.slide() {
+            shapes::start(ctx, slide, false);
+            let mut state = ViewState::load(ctx);
+            state.inline = None;
+            state.inline_focus = false;
+            state.store(ctx);
+        }
+    }
+    pub(super) fn editor_shape_menu(&mut self, ui: &mut egui::Ui) {
+        match shapes::picker(ui, self.workspace.language == "ru") {
+            Some(shapes::Insert::Draw) => self.editor_draw(ui.ctx()),
+            Some(shapes::Insert::Shape(kind)) => {
+                shapes::cancel(ui.ctx());
+                self.editor_insert_shape(kind);
+                self.editor_select_index(ui.ctx(), self.selected_object, false);
+                select_shape_inspector(ui.ctx());
+            }
+            None => {}
+        }
     }
     pub(crate) fn editor_insert_image(&mut self) {
         let Some(path) = rfd::FileDialog::new()
@@ -493,6 +601,8 @@ impl App {
             })
             .unwrap_or((800.0, 600.0));
         self.editor_insert_object(SlideObject {
+            builds: Default::default(),
+            appearance: Default::default(),
             fill: None,
             id: new_id(),
             name: self.tr("Image", "Изображение").into(),
@@ -511,6 +621,10 @@ impl App {
         });
     }
     pub(crate) fn editor_object_menu(&mut self, ui: &mut egui::Ui) {
+        if self.ui_state.desktop_layout {
+            self.desktop_object_menu(ui);
+            return;
+        }
         let selected = self
             .selected_object
             .is_some_and(|i| self.slide().is_some_and(|s| i < s.objects.len()));
@@ -656,16 +770,7 @@ impl App {
             ui.close();
         }
         ui.menu_button(self.tr("Shape", "Фигура"), |ui| {
-            for (kind, en, ru) in [
-                (ShapeKind::Rectangle, "Rectangle", "Прямоугольник"),
-                (ShapeKind::Ellipse, "Ellipse", "Эллипс"),
-                (ShapeKind::Line, "Line", "Линия"),
-            ] {
-                if ui.button(self.tr(en, ru)).clicked() {
-                    self.editor_insert_shape(kind);
-                    ui.close();
-                }
-            }
+            self.editor_shape_menu(ui);
         });
         if ui.button(self.tr("Image…", "Изображение…")).clicked() {
             self.editor_insert_image();
@@ -673,7 +778,14 @@ impl App {
         }
     }
     pub(crate) fn editor_keyboard(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+        if self.operator_dialog_open()
+            || self.operator_menu_dialog_open(ctx)
+            || ctx.egui_wants_keyboard_input()
+            || egui::Popup::is_any_open(ctx)
+        {
+            return;
+        }
+        if self.ui_state.desktop_layout && self.desktop_edit_keys(ctx) {
             return;
         }
         let action = ctx.input_mut(|input| {
@@ -846,7 +958,7 @@ mod multiple_selection_tests {
         let mut slide = Slide::text("Slide", "First", "");
         for index in 1..4 {
             let mut object = slide.objects[0].clone();
-            object.id = new_id();
+            object.renew_id();
             object.name = format!("Object {index}");
             object.rect.x = index as f32 * 400.0;
             slide.objects.push(object);
@@ -952,6 +1064,9 @@ mod multiple_selection_tests {
         let slide = slide();
         let mut state = ViewState {
             selection_slide: "first::slide".into(),
+            inline: Some(slide.objects[0].id.clone()),
+            inline_focus: true,
+            drag_origins: vec![(slide.objects[0].id.clone(), slide.objects[0].rect)],
             selected_ids: slide
                 .objects
                 .iter()
@@ -961,6 +1076,9 @@ mod multiple_selection_tests {
         };
         normalize_selection(&mut state, &slide, "second::slide", Some(0));
         assert_eq!(state.selected_ids, [slide.objects[0].id.clone()]);
+        assert!(state.inline.is_none());
+        assert!(!state.inline_focus);
+        assert!(state.drag_origins.is_empty());
         normalize_selection(&mut state, &slide, "second::slide", None);
         assert!(state.selected_ids.is_empty());
     }

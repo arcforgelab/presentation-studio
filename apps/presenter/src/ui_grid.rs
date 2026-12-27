@@ -1,11 +1,21 @@
 //! Continuous native slide grid and playlist section headers.
 use super::*;
 
-#[derive(Clone, Copy)]
-struct GridViewOptions {
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct GridViewOptions {
     slide_names: bool,
     group_colors: bool,
     checkerboard: bool,
+    by_group: bool,
+    background: Color,
+    media: bool,
+    family: String,
+    size: f32,
+    fg: Color,
+    align: TextAlign,
+    vertical: TextVerticalAlign,
+    truncation: u8,
 }
 impl Default for GridViewOptions {
     fn default() -> Self {
@@ -13,14 +23,214 @@ impl Default for GridViewOptions {
             slide_names: true,
             group_colors: true,
             checkerboard: true,
+            by_group: false,
+            background: [0, 0, 0, 255],
+            media: false,
+            family: "Arial".into(),
+            size: 14.,
+            fg: [255; 4],
+            align: TextAlign::Left,
+            vertical: TextVerticalAlign::Top,
+            truncation: 1,
         }
     }
 }
-fn grid_view_options(context: &egui::Context) -> GridViewOptions {
-    context.data_mut(|data| {
-        data.get_temp(egui::Id::new("grid-view-options"))
-            .unwrap_or_default()
-    })
+fn slide_rows(
+    slides: &[Slide],
+    order: &[usize],
+    columns: usize,
+    by_group: bool,
+) -> Vec<Vec<(usize, usize)>> {
+    let mut rows: Vec<Vec<(usize, usize)>> = vec![];
+    for (position, i) in order.iter().copied().enumerate() {
+        if rows.last().is_none_or(|row| {
+            row.len() >= columns || by_group && slides[i].group != slides[order[position - 1]].group
+        }) {
+            rows.push(Vec::new());
+        }
+        rows.last_mut().unwrap().push((position, i));
+    }
+    rows
+}
+fn draw_text_view(
+    renderer: &mut Renderer,
+    ui: &mut egui::Ui,
+    slide: &Slide,
+    canvas: egui::Rect,
+    options: &GridViewOptions,
+    table: bool,
+) {
+    if !ui.is_rect_visible(canvas) {
+        return;
+    }
+    let font_size = options.size.clamp(7., 72.);
+    let width = (canvas.width() - 8.).max(10.);
+    let height = (canvas.height() - 10.).max(10.);
+    let raw = slide.plain_text();
+    let mut text = presenter_core::RichText {
+        font_size,
+        font_family: options.family.clone(),
+        color: options.fg,
+        align: options.align,
+        vertical_align: options.vertical,
+        text: if table {
+            raw.replace(['\r', '\n'], " ")
+        } else {
+            raw
+        },
+        ..Default::default()
+    };
+    let max_lines = (height / (font_size * 1.2)).floor().max(1.) as usize;
+    let metrics = renderer.measure_text(&text, width);
+    let lines = &metrics.line_ranges;
+    if lines.len() > max_lines {
+        text.text = match options.truncation {
+            0 => format!(
+                "…{}",
+                text.text
+                    .get(lines[lines.len() - max_lines].start..)
+                    .unwrap_or_default()
+                    .trim_start()
+            ),
+            1 if max_lines > 1 => {
+                let count = max_lines / 2;
+                let head = text
+                    .text
+                    .get(..lines[count - 1].end)
+                    .unwrap_or_default()
+                    .trim_end();
+                let tail = text
+                    .text
+                    .get(lines[lines.len() - (max_lines - count)].start..)
+                    .unwrap_or_default()
+                    .trim_start();
+                format!("{head}…\n{tail}")
+            }
+            _ => format!(
+                "{}…",
+                text.text
+                    .get(..lines[max_lines - 1].end)
+                    .unwrap_or_default()
+                    .trim_end()
+            ),
+        };
+    }
+    renderer.paint_text(
+        ui,
+        egui::Rect::from_min_size(
+            canvas.min + Vec2::new(4., if table { 1. } else { 9. }),
+            Vec2::new(width, height),
+        ),
+        &text,
+        1.,
+    );
+}
+fn view_popup(ui: &mut egui::Ui, opt: &mut GridViewOptions, mode: GridMode, ru: bool) {
+    let tr = |e, r| if ru { r } else { e };
+    ui.set_width(236.);
+    ui.spacing_mut().item_spacing = Vec2::new(4., 6.);
+    ui.spacing_mut().interact_size.y = 22.;
+    ui.style_mut()
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(12.));
+    ui.style_mut()
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(12.));
+    ui.checkbox(&mut opt.by_group, tr("Slides by group", "Слайды по группе"));
+    ui.horizontal(|ui| {
+        let mut plain = !opt.checkerboard;
+        if ui
+            .checkbox(
+                &mut plain,
+                tr("Thumbnail background", "Цвет фона миниатюры"),
+            )
+            .changed()
+        {
+            opt.checkerboard = !plain;
+        }
+        ui.color_edit_button_srgba_unmultiplied(&mut opt.background);
+    });
+    ui.small(tr(
+        "Thumbnail background (preview only)",
+        "Цвет фона миниатюры (только при предпросмотре)",
+    ));
+    if mode != GridMode::Grid {
+        ui.separator();
+        ui.checkbox(
+            &mut opt.media,
+            tr(
+                "Show media and slide backgrounds",
+                "Показывать действия для мультимедиа и цвета фона",
+            ),
+        );
+        ui.label(tr("Font", "Шрифт"));
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [118., 22.],
+                egui::TextEdit::singleline(&mut opt.family).char_limit(64),
+            );
+            ui.add(
+                egui::DragValue::new(&mut opt.size)
+                    .range(7.0..=72.)
+                    .suffix(" pt"),
+            );
+            ui.color_edit_button_srgba_unmultiplied(&mut opt.fg);
+        });
+        ui.horizontal(|ui| {
+            for (i, (a, l)) in [
+                (TextAlign::Left, tr("Left", "Слева")),
+                (TextAlign::Center, tr("Center", "Центр")),
+                (TextAlign::Right, tr("Right", "Справа")),
+                (TextAlign::Justify, tr("Justify", "По ширине")),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if text_palette::align_button(ui, 54., l, i, opt.align == a) {
+                    opt.align = a;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            for (i, (a, l)) in [
+                (TextVerticalAlign::Top, tr("Top", "Сверху")),
+                (TextVerticalAlign::Middle, tr("Middle", "Посередине")),
+                (TextVerticalAlign::Bottom, tr("Bottom", "Снизу")),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if text_palette::align_button(ui, 74., l, i + 4, opt.vertical == a) {
+                    opt.vertical = a;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(tr("Truncation", "Усечение"));
+            let labels = [
+                tr("Start", "Начало"),
+                tr("Middle", "Середина"),
+                tr("End", "Конец"),
+            ];
+            egui::ComboBox::from_id_salt("truncate")
+                .selected_text(labels[opt.truncation.min(2) as usize])
+                .width(127.)
+                .show_ui(ui, |ui| {
+                    for (i, n) in labels.iter().enumerate() {
+                        ui.selectable_value(&mut opt.truncation, i as u8, *n);
+                    }
+                });
+        });
+    }
+    ui.separator();
+    ui.checkbox(
+        &mut opt.slide_names,
+        tr("Show slide names", "Показывать названия слайдов"),
+    );
+    ui.checkbox(
+        &mut opt.group_colors,
+        tr("Use group colors", "Использовать цвета групп"),
+    );
 }
 fn slide_caption(slides: &[Slide], order: &[usize], position: usize) -> String {
     let Some(slide) = order.get(position).and_then(|index| slides.get(*index)) else {
@@ -75,7 +285,7 @@ fn grid_control(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     response.on_hover_text(label)
 }
-fn footer_icon(
+pub(super) fn footer_icon(
     ui: &mut egui::Ui,
     id: &'static str,
     icon: Icon,
@@ -85,16 +295,16 @@ fn footer_icon(
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(22.), Sense::hover());
     grid_control(ui, rect, id, icon, label, true, color)
 }
-fn transition_segments(
+pub(super) fn transition_segments(
     ui: &mut egui::Ui,
     color: Color32,
     label: &str,
     enabled: bool,
 ) -> (bool, bool, egui::Response) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(60., 22.), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(80., 22.), Sense::hover());
     let cut_rect = egui::Rect::from_min_size(rect.min, Vec2::new(20., 22.));
-    let fade_rect = cut_rect.translate(Vec2::new(20., 0.));
-    let custom_rect = fade_rect.translate(Vec2::new(20., 0.));
+    let fade_rect = cut_rect.translate(Vec2::new(28., 0.));
+    let custom_rect = fade_rect.translate(Vec2::new(27., 0.));
     let cut = ui
         .interact(
             cut_rect,
@@ -106,9 +316,9 @@ fn transition_segments(
             },
         )
         .on_hover_text(format!("{label}: 0 s"));
-    for x in [5., 14.] {
+    for x in [5., 15.] {
         ui.painter().rect_filled(
-            egui::Rect::from_center_size(cut_rect.min + Vec2::new(x, 11.), Vec2::new(6., 14.)),
+            egui::Rect::from_center_size(cut_rect.min + Vec2::new(x, 11.), Vec2::new(8., 14.)),
             0.,
             color,
         );
@@ -152,7 +362,96 @@ fn transition_segments(
     (enabled && cut.clicked(), enabled && fade.clicked(), custom)
 }
 
+/// Compact slider geometry shared by both desktop bins.
+pub(super) fn zoom_control(
+    ui: &mut egui::Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    label: &str,
+) {
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(98., 22.), Sense::click_and_drag());
+    let slide = rect.shrink2(Vec2::new(5., 0.));
+    let old = *value;
+    if let Some(pos) = response.interact_pointer_pos() {
+        *value = egui::remap_clamp(pos.x, slide.x_range(), range.clone());
+    }
+    if response.has_focus() {
+        let delta = ui.input_mut(|i| {
+            let right = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight);
+            let left = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft);
+            i32::from(right) - i32::from(left)
+        });
+        *value = (*value + delta as f32 * (*range.end() - *range.start()) / 40.)
+            .clamp(*range.start(), *range.end());
+    }
+    if *value != old {
+        response.mark_changed();
+    }
+    let x = egui::remap_clamp(*value, range, slide.x_range());
+    let center = egui::pos2(x, slide.center().y);
+    let p = ui.painter();
+    p.line_segment(
+        [slide.left_center(), slide.right_center()],
+        Stroke::new(3., Color32::from_gray(176)),
+    );
+    p.line_segment(
+        [slide.left_center(), center],
+        Stroke::new(3., Color32::from_rgb(0, 121, 223)),
+    );
+    p.circle(
+        center,
+        6.5,
+        Color32::from_white_alpha(if response.hovered() { 194 } else { 124 }),
+        Stroke::new(
+            1.,
+            if response.has_focus() {
+                BLUE
+            } else {
+                Color32::from_gray(211)
+            },
+        ),
+    );
+    response.widget_info(|| egui::WidgetInfo::slider(true, *value as f64, label));
+    response.on_hover_text(label);
+}
+
 impl App {
+    fn transition_caption(&self, ui: &mut egui::Ui, ms: u32) {
+        let text = if ms == 0 {
+            self.tr("Cut 0s", "Стык 0s").into()
+        } else {
+            format!("{} {}s", self.tr("Fade", "Плавно"), ms as f64 / 1000.)
+        };
+        ui.small(text);
+    }
+
+    pub(super) fn media_transition_controls(&self, ui: &mut egui::Ui) {
+        let snapshot = self.client.snapshot();
+        let duration = snapshot.state.media_transition_ms;
+        ui.push_id("media-transition", |ui| {
+            let (cut, fade, custom) = transition_segments(
+                ui,
+                Color32::from_rgb(152, 101, 210),
+                self.tr("Media transition", "Переход медиа"),
+                snapshot.connected,
+            );
+            let mut value = duration;
+            if cut || fade {
+                value = if cut { 0 } else { 350 };
+            }
+            egui::Popup::menu(&custom).show(|ui| {
+                ui.label(self.tr("Background fade duration", "Длительность смены фона"));
+                ui.add(egui::Slider::new(&mut value, 0..=60000).suffix(self.tr(" ms", " мс")));
+            });
+            if value != duration {
+                self.client.command(Command::SetMediaTransition {
+                    milliseconds: value,
+                });
+            }
+            self.transition_caption(ui, value);
+        });
+    }
+
     fn grid_footer(&mut self, parent: &mut egui::Ui) {
         egui::Panel::bottom("grid_footer")
             .exact_size(27.)
@@ -180,46 +479,54 @@ impl App {
                                 self.add_slide();
                             }
                             ui.add_space(4.);
-                            let snapshot = self.client.snapshot();
-                            ui.push_id("live-transition", |ui| {
-                                let (cut, fade, custom) = transition_segments(
-                                    ui,
-                                    ORANGE,
-                                    self.tr("Live transition", "Переход показа"),
-                                    snapshot.connected,
-                                );
-                                if cut || fade {
-                                    self.client.command(Command::SetTransition {
-                                        milliseconds: if cut { 0 } else { 350 },
-                                    });
-                                }
-                                egui::Popup::menu(&custom).show(|ui| {
-                                    ui.label(
-                                        self.tr(
-                                            "Live fade duration",
-                                            "Длительность перехода показа",
-                                        ),
+                            let desktop = self.ui_state.desktop_layout;
+                            if !desktop || self.selected().is_none() {
+                                let snapshot = self.client.snapshot();
+                                ui.push_id("live-transition", |ui| {
+                                    let (cut, fade, custom) = transition_segments(
+                                        ui,
+                                        ORANGE,
+                                        self.tr("Live transition", "Переход показа"),
+                                        snapshot.connected,
                                     );
-                                    let mut value = snapshot.state.transition_ms;
-                                    if ui
-                                        .add_enabled(
-                                            snapshot.connected,
-                                            egui::Slider::new(&mut value, 0..=60000)
-                                                .suffix(self.tr(" ms", " мс")),
-                                        )
-                                        .changed()
-                                    {
+                                    if cut || fade {
                                         self.client.command(Command::SetTransition {
-                                            milliseconds: value,
+                                            milliseconds: if cut { 0 } else { 350 },
                                         });
                                     }
+                                    egui::Popup::menu(&custom).show(|ui| {
+                                        ui.label(self.tr(
+                                            "Live fade duration",
+                                            "Длительность перехода показа",
+                                        ));
+                                        let mut value = snapshot.state.transition_ms;
+                                        if ui
+                                            .add_enabled(
+                                                snapshot.connected,
+                                                egui::Slider::new(&mut value, 0..=60000)
+                                                    .suffix(self.tr(" ms", " мс")),
+                                            )
+                                            .changed()
+                                        {
+                                            self.client.command(Command::SetTransition {
+                                                milliseconds: value,
+                                            });
+                                        }
+                                    });
                                 });
-                            });
+                                if self.selected().is_none() {
+                                    self.transition_caption(ui, snapshot.state.transition_ms);
+                                }
+                            }
                             if let Some(presentation) = self.selected().cloned() {
                                 ui.push_id("slide-transition", |ui| {
                                     let (cut, fade, custom) = transition_segments(
                                         ui,
-                                        Color32::from_rgb(136, 76, 239),
+                                        if desktop {
+                                            ORANGE
+                                        } else {
+                                            Color32::from_rgb(136, 76, 239)
+                                        },
                                         self.tr("Slide transition", "Переход слайда"),
                                         true,
                                     );
@@ -239,11 +546,33 @@ impl App {
                                     });
                                 });
                             }
-                            ui.add_space((ui.available_width() - 181.).max(0.));
+                            if desktop {
+                                if let Some(slide) = self
+                                    .selected()
+                                    .and_then(|p| p.slides.get(self.selected_slide))
+                                {
+                                    self.transition_caption(ui, slide.transition_ms);
+                                }
+                                if !self.ui_state.media_visible
+                                    || self.media_ui.source == media::MediaSource::Catalog
+                                {
+                                    ui.add_space(5.);
+                                    self.media_transition_controls(ui);
+                                }
+                            }
+                            ui.add_space(
+                                (ui.available_width()
+                                    - if self.ui_state.desktop_layout {
+                                        217.
+                                    } else {
+                                        181.
+                                    })
+                                .max(0.),
+                            );
                             for (mode, icon, en, ru) in [
                                 (GridMode::Grid, Icon::Grid, "Grid view", "Сетка"),
-                                (GridMode::Easy, Icon::Text, "Easy view", "Крупный текст"),
-                                (GridMode::Table, Icon::Easy, "Outline view", "Структура"),
+                                (GridMode::Easy, Icon::Easy, "Easy view", "Крупный текст"),
+                                (GridMode::Table, Icon::Table, "Outline view", "Структура"),
                             ] {
                                 if footer_icon(
                                     ui,
@@ -268,29 +597,37 @@ impl App {
                                 self.tr("View options", "Параметры вида"),
                                 MUTED,
                             );
-                            egui::Popup::menu(&more).show(|ui| {
-                                let mut options = grid_view_options(ui.ctx());
-                                let names =
-                                    self.tr("Show slide names", "Показывать названия слайдов");
-                                let colors =
-                                    self.tr("Use group colors", "Использовать цвета групп");
-                                let checker = self
-                                    .tr("Transparency checkerboard", "Шахматный фон прозрачности");
-                                ui.checkbox(&mut options.slide_names, names);
-                                ui.checkbox(&mut options.group_colors, colors);
-                                ui.checkbox(&mut options.checkerboard, checker);
-                                ui.ctx().data_mut(|data| {
-                                    data.insert_temp(egui::Id::new("grid-view-options"), options)
+                            egui::Popup::from_toggle_button_response(&more)
+                                .width(254.)
+                                .align(egui::RectAlign::TOP_END)
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                .frame(egui::Frame::popup(ui.style()).fill(DETAIL).inner_margin(8))
+                                .show(|ui| {
+                                    view_popup(
+                                        ui,
+                                        &mut self.ui_state.grid_options,
+                                        self.ui_state.grid_mode,
+                                        self.workspace.language == "ru",
+                                    )
                                 });
-                            });
-                            ui.add_sized(
-                                [75., 20.],
-                                egui::Slider::new(
+                            if desktop {
+                                let label = self.tr("Slide size", "Размер слайдов");
+                                zoom_control(
+                                    ui,
                                     &mut self.ui_state.thumbnail_width,
                                     120.0..=330.0,
-                                )
-                                .show_value(false),
-                            );
+                                    label,
+                                );
+                            } else {
+                                ui.add_sized(
+                                    [75., 20.],
+                                    egui::Slider::new(
+                                        &mut self.ui_state.thumbnail_width,
+                                        120.0..=330.0,
+                                    )
+                                    .show_value(false),
+                                );
+                            }
                         });
                     },
                 );
@@ -465,8 +802,8 @@ impl App {
                 4,
                 "destination",
                 Icon::Target,
-                "Presentation destinations are not available; configure screens and Looks",
-                "Назначения презентации пока недоступны; настройте экраны и Looks",
+                "Presentation destination",
+                "Слой показа презентации",
             ),
             (
                 5,
@@ -485,8 +822,12 @@ impl App {
                 id,
                 icon,
                 self.tr(en, ru),
-                offset != 4,
-                MUTED,
+                offset != 4 || presentation.category != "Theme",
+                if offset == 4 && presentation.announcement {
+                    GREEN
+                } else {
+                    MUTED
+                },
             );
             if offset == 0 {
                 egui::Popup::menu(&button).width(320.).show(|ui| {
@@ -506,6 +847,26 @@ impl App {
                         }
                     }
                 });
+            } else if offset == 4 && presentation.category != "Theme" {
+                egui::Popup::menu(&button).show(|ui| {
+                    ui.set_min_width(174.);
+                    ui.weak(self.tr("Destination", "Слой показа"));
+                    for (value, label) in [
+                        (false, self.tr("Presentation", "Презентация")),
+                        (true, self.tr("Announcements", "Объявления")),
+                    ] {
+                        if ui
+                            .selectable_label(presentation.announcement == value, label)
+                            .clicked()
+                        {
+                            if presentation.announcement != value {
+                                self.checkpoint();
+                                self.workspace.presentations[index].announcement = value;
+                            }
+                            ui.close();
+                        }
+                    }
+                });
             } else if button.clicked() {
                 self.selected_presentation = index;
                 self.selected_slide = selected;
@@ -521,27 +882,69 @@ impl App {
         }
     }
     pub(crate) fn slide_grid(&mut self, ui: &mut egui::Ui) {
+        self.grid_footer(ui);
         if self.selected().is_none() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(90.0);
-                ui.heading(self.tr("Create a presentation", "Создайте презентацию"));
+            let rect = egui::Rect::from_center_size(
+                ui.available_rect_before_wrap().center(),
+                Vec2::splat(100.),
+            );
+            let response = ui.interact(rect, ui.id().with("create-first"), Sense::click());
+            ui.painter().rect_filled(
+                rect,
+                10.,
+                Color32::from_gray(if response.hovered() { 78 } else { 55 }),
+            );
+            ui.painter().rect_stroke(
+                rect,
+                10.,
+                Stroke::new(1., Color32::from_gray(86)),
+                egui::StrokeKind::Inside,
+            );
+            for v in [Vec2::X, Vec2::Y] {
+                ui.painter().line_segment(
+                    [rect.center() - v * 16., rect.center() + v * 16.],
+                    Stroke::new(3., Color32::from_gray(210)),
+                );
+            }
+            let title = self.tr("Create Presentation", "Создать презентацию");
+            ui.painter().text(
+                rect.center_bottom() + Vec2::new(0., 12.),
+                egui::Align2::CENTER_TOP,
+                title,
+                egui::FontId::proportional(13.5),
+                MUTED,
+            );
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+            if response.clicked() {
+                self.begin_presentation();
+            }
+            response.context_menu(|ui| {
                 if ui
-                    .button(self.tr("New presentation…", "Новая презентация…"))
+                    .button(self.tr("New Presentation", "Новая презентация"))
                     .clicked()
                 {
-                    self.add_presentation();
+                    self.begin_presentation();
+                    ui.close();
                 }
                 if ui
-                    .button(self.tr("Import ProPresenter…", "Импорт ProPresenter…"))
+                    .button(self.tr("Import workspace…", "Импорт рабочей области…"))
                     .clicked()
                 {
-                    self.import();
+                    self.import_workspace();
+                    ui.close();
+                }
+                if ui
+                    .button(self.tr("Add sample playlist", "Добавить пример плейлиста"))
+                    .clicked()
+                {
+                    self.add_sample_content();
+                    ui.close();
                 }
             });
             return;
         }
-        self.grid_footer(ui);
-        let view_options = grid_view_options(ui.ctx());
+        let view_options = self.ui_state.grid_options.clone();
         let presentations: Vec<_> = match &self.ui_state.library_scope {
             LibraryScope::Playlist(id) if self.ui_state.continuous_playlist => self
                 .workspace
@@ -577,10 +980,54 @@ impl App {
                 .cloned(),
             _ => None,
         };
+        if presentations.is_empty()
+            && let Some(playlist) = &playlist
+        {
+            let mut add = None;
+            ui.vertical_centered(|ui| {
+                ui.add_space(42.);
+                ui.heading(&playlist.name);
+                ui.weak(self.tr(
+                    "Add a presentation from the library or create one.",
+                    "Выберите презентацию из библиотеки или создайте новую.",
+                ));
+                ui.add_space(9.);
+                if ui
+                    .button(self.tr("New presentation", "Новая презентация"))
+                    .clicked()
+                {
+                    self.begin_presentation();
+                }
+                ui.menu_button(
+                    self.tr("Add from library…", "Из библиотеки…"),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(305.)
+                            .show(ui, |ui| {
+                                for (i, p) in self.workspace.presentations.iter().enumerate() {
+                                    if ui.button(&p.name).clicked() {
+                                        add = Some(i);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    },
+                );
+            });
+            if let Some(index) = add {
+                self.checkpoint();
+                self.reveal_added_presentation(index, true);
+            }
+            return;
+        }
         let live = self.client.snapshot().state;
+        let mut action_drop = None;
         let mut take = None;
         let mut edit = None;
         let mut menu_action = None;
+        let mut selected_range = None;
+        let mut slide_drop = None;
+        let mut media_drop = None;
         // Alignment is resolved by ScrollArea's outer content Ui. Keep it consistent
         // with the inner grid so selecting a playlist item aligns its header exactly.
         let vertical_spacing = ui.spacing().item_spacing.y;
@@ -616,13 +1063,26 @@ impl App {
                         } else {
                             None
                         };
-                        let live_position = live
-                            .current
-                            .as_ref()
-                            .and_then(|current| {
-                                presentation.slides.iter().position(|s| s.id == current.id)
-                            })
-                            .and_then(|index| arrangement_cursor(&order, index, known_position));
+                        let in_occurrence=playlist.as_ref().is_none_or(|p| self.ui_state.library_occurrence.as_ref().is_none_or(|(id,i)|id!=&p.id || *i==occurrence));
+                        let selection=self.ui_state.slide_selection.clone();
+                        let is_selected=|position:usize,slide:&Slide|{
+                            in_occurrence && (if selection.active(&presentation.id) {
+                                selection.contains(&presentation.id,&slide.id)
+                            }else{selected_position==Some(position)})
+                        };
+                        let current=if presentation.announcement {
+                            live.overlays.get(&Layer::Announcements).and_then(|s|s.last())
+                        }else{live.current.as_ref()};
+                        let live_occurrence=if presentation.announcement{&self.ui_state.live_announcement_occurrence}else{&self.ui_state.live_occurrence};
+                        let remembered=live_occurrence.as_ref().filter(|(_,_,slide,_)|current.is_some_and(|s|&s.id==slide));
+                        let active_occurrence=playlist.as_ref().is_none_or(|list|{
+                            let active=remembered.filter(|(id,i,_,_)|id==&list.id && list.presentation_ids.get(*i)==Some(&presentation.id))
+                                .map(|(_,i,_,_)|*i).or_else(||list.presentation_ids.iter().position(|id|id==&presentation.id));
+                            active==Some(occurrence)
+                        });
+                        let live_position=current.filter(|_|active_occurrence)
+                            .and_then(|current|presentation.slides.iter().position(|s|s.id==current.id))
+                            .and_then(|index|arrangement_cursor(&order,index,remembered.map(|(_,_,_,i)|*i)));
                         if let Some(playlist) = &playlist
                             && self.ui_state.grid_scroll_target.as_ref().is_some_and(
                                 |(id, target)| id == &playlist.id && *target == occurrence,
@@ -639,15 +1099,13 @@ impl App {
                         {
                             return;
                         }
+                        let desktop=self.ui_state.desktop_layout;
+                        let mode=self.ui_state.grid_mode;
+                        let margin=if desktop&&mode==GridMode::Table{egui::Margin::symmetric(2,4)}else if desktop {egui::Margin::symmetric(9,9)}else{egui::Margin::symmetric(20,13)};
                         egui::Frame::new()
-                            .inner_margin(egui::Margin {
-                                left: 20,
-                                right: 20,
-                                top: 11,
-                                bottom: 15,
-                            })
-                            .show(ui, |ui| match self.ui_state.grid_mode {
-                                GridMode::Grid => {
+                            .inner_margin(margin)
+                            .show(ui, |ui| match mode {
+                                GridMode::Grid | GridMode::Easy if desktop||mode==GridMode::Grid => {
                                     let columns = ((ui.available_width() + 12.0)
                                         / (self.ui_state.thumbnail_width + 12.0))
                                         .floor()
@@ -658,29 +1116,17 @@ impl App {
                                         .thumbnail_width
                                         .min(ui.available_width())
                                         .max(40.0);
-                                    for (row_index, chunk) in order
-                                        .iter()
-                                        .copied()
-                                        .enumerate()
-                                        .collect::<Vec<_>>()
-                                        .chunks(columns)
-                                        .enumerate()
-                                    {
+                                    let rows=slide_rows(&presentation.slides,&order,columns,view_options.by_group);
+                                    for (row_index,chunk) in rows.iter().enumerate(){
                                         ui.horizontal_top(|ui| {
                                             ui.spacing_mut().item_spacing.x = 12.0;
                                             for &(position, si) in chunk {
                                                 let slide = &presentation.slides[si];
                                                 let playing = live_position == Some(position);
-                                                let selected = selected_position == Some(position)
-                                                    && playlist.as_ref().is_none_or(|p| {
-                                                        self.ui_state
-                                                            .library_occurrence
-                                                            .as_ref()
-                                                            .is_none_or(|(id, index)| {
-                                                                id != &p.id || *index == occurrence
-                                                            })
-                                                    });
-                                                let color = group_color(&slide.group);
+                                                let selected = is_selected(position,slide);
+                                                let color=self.workspace.settings.labels.iter().find(|s|s.name==slide.name&&s.color[3]!=0)
+                                                    .or_else(||self.workspace.settings.group(&slide.group)).filter(|s|s.color[3]>0)
+                                                    .map_or_else(||group_color(&slide.group),|s|Color32::from_rgba_unmultiplied(s.color[0],s.color[1],s.color[2],s.color[3]));
                                                 ui.vertical(|ui| {
                                                     ui.set_width(width);
                                                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -688,8 +1134,12 @@ impl App {
                                                         / slide.width.max(1.0);
                                                     let (rect, response) = ui.allocate_exact_size(
                                                         Vec2::new(width, height + 18.0),
-                                                        Sense::click(),
+                                                        Sense::click_and_drag(),
                                                     );
+                                                    if self.ui_state.grid_reveal_slide.as_ref()==Some(&slide.id){
+                                                        response.scroll_to_me(Some(egui::Align::Center));
+                                                        self.ui_state.grid_reveal_slide=None;
+                                                    }
                                                     let canvas = egui::Rect::from_min_max(
                                                         rect.min,
                                                         egui::pos2(
@@ -697,19 +1147,22 @@ impl App {
                                                             rect.bottom() - 18.0,
                                                         ),
                                                     );
+                                                    if mode==GridMode::Easy{
+                                                        let [r,g,b,a]=view_options.background;
+                                                        ui.painter().rect_filled(canvas,0.,Color32::from_rgba_unmultiplied(r,g,b,a));
+                                                        if view_options.media {
+                                                            let [r,g,b,a]=slide.background;ui.painter().rect_filled(canvas,0.,Color32::from_rgba_unmultiplied(r,g,b,a));
+                                                            if let Some(asset)=slide.media.as_ref().filter(|a|!a.presentation.foreground){self.posters.paint(ui,canvas,asset,0.);}
+                                                        }
+                                                        draw_text_view(&mut self.renderer,ui,slide,canvas,&view_options,false);
+                                                        if view_options.media && let Some(asset)=slide.media.as_ref().filter(|a|a.presentation.foreground){self.posters.paint(ui,canvas,asset,0.);}
+                                                    }else{
                                                     if view_options.checkerboard {
                                                         checkerboard(ui, canvas);
+                                                    }else{let [r,g,b,a]=view_options.background;ui.painter().rect_filled(canvas,0.,Color32::from_rgba_unmultiplied(r,g,b,a));}
+                                                    paint_media_thumbnail(&mut self.renderer, &mut self.posters, ui, canvas, slide);
                                                     }
-                                                    paint_thumbnail(
-                                                        &mut self.renderer,
-                                                        ui,
-                                                        canvas,
-                                                        slide,
-                                                        &RenderOptions {
-                                                            transparent_background: false,
-                                                            ..Default::default()
-                                                        },
-                                                    );
+                                                    cue_badges(ui,slide,canvas);
                                                     let footer = egui::Rect::from_min_max(
                                                         egui::pos2(rect.left(), canvas.bottom()),
                                                         rect.max,
@@ -723,7 +1176,7 @@ impl App {
                                                             DETAIL
                                                         },
                                                     );
-                                                    ui.painter().text(
+                                                    let number=ui.painter().text(
                                                         footer.left_center() + Vec2::new(3.0, 0.0),
                                                         egui::Align2::LEFT_CENTER,
                                                         format!("{}", position + 1),
@@ -739,98 +1192,156 @@ impl App {
                                                     } else {
                                                         String::new()
                                                     };
-                                                    let galley = ui.painter().layout(
-                                                        title,
-                                                        egui::FontId::proportional(11.0),
-                                                        Color32::WHITE,
-                                                        (width - 30.0).max(10.0),
-                                                    );
-                                                    ui.painter().galley(
-                                                        egui::pos2(
-                                                            footer.left() + 23.0,
-                                                            footer.center().y
-                                                                - galley.size().y / 2.0,
-                                                        ),
-                                                        galley,
-                                                        Color32::WHITE,
-                                                    );
+                                                    let mut job=egui::text::LayoutJob::simple_singleline(
+                                                        title,egui::FontId::proportional(12.),Color32::WHITE);
+                                                    job.wrap.max_width=(footer.right()-number.right()-8.).max(1.);
+                                                    job.wrap.max_rows=1;
+                                                    job.wrap.overflow_character=Some('…');
+                                                    let galley=ui.painter().layout_job(job);
+                                                    ui.painter().with_clip_rect(footer.intersect(ui.clip_rect())).galley(
+                                                        egui::pos2(number.right()+4.,footer.center().y-galley.size().y/2.),
+                                                        galley,Color32::WHITE);
+                                                    if let Some(media)=&slide.media{
+                                                        let badge=egui::Rect::from_min_size(canvas.min+Vec2::splat(2.),Vec2::splat(16.));
+                                                        ui.painter().rect_filled(badge,2.,Color32::from_black_alpha(180));
+                                                        let icon=match media.kind{MediaKind::Video=>Icon::Video,MediaKind::Image=>Icon::Media,MediaKind::Audio=>Icon::Audio};
+                                                        icon.paint(ui,badge.center(),13.,Color32::WHITE);
+                                                    }
+                                                    if slide.behavior.hot_key.is_none() && (position==0||presentation.slides[order[position-1]].group!=slide.group)
+                                                        && let Some(group)=self.workspace.settings.group(&slide.group)&&!group.key.is_empty(){
+                                                        let badge=egui::Rect::from_min_size(canvas.min+Vec2::new(if slide.media.is_some(){20.}else{2.},2.),Vec2::splat(16.));
+                                                        ui.painter().rect_filled(badge,2.,Color32::from_rgb(252,168,53));
+                                                        ui.painter().text(badge.center(),egui::Align2::CENTER_CENTER,&group.key,egui::FontId::proportional(12.5),Color32::BLACK);
+                                                    }
+                                                    if !slide.notes.is_empty(){
+                                                        let badge=egui::Rect::from_min_size(canvas.right_top()+Vec2::new(-18.,2.),Vec2::splat(16.));
+                                                        ui.painter().rect_filled(badge,2.,Color32::from_black_alpha(180));
+                                                        Icon::Notes.paint(ui,badge.center(),13.,Color32::WHITE);
+                                                    }
                                                     ui.painter().rect_stroke(
                                                         rect.expand(1.5),
                                                         1.0,
                                                         Stroke::new(
-                                                            if playing { 2.5 } else { 1.0 },
+                                                            if playing { 2.5 } else if desktop&&selected{4.0}else{1.0},
                                                             if playing {
-                                                                ORANGE
+                                                                if presentation.announcement{GREEN}else{ORANGE}
                                                             } else if selected {
-                                                                BLUE
+                                                                if desktop{Color32::from_rgb(0,122,246)}else{BLUE}
                                                             } else {
                                                                 Color32::from_rgb(72, 72, 72)
                                                             },
                                                         ),
                                                         egui::StrokeKind::Outside,
                                                     );
+                                                    if response.drag_started(){
+                                                        let slides=if selection.contains(&presentation.id,&slide.id){
+                                                            presentation.slides.iter().filter(|s|selection.contains(&presentation.id,&s.id)).map(|s|s.id.clone()).collect()
+                                                        }else{vec![slide.id.clone()]};
+                                                        response.dnd_set_drag_payload(slide_selection::SlideDrag{presentation:presentation.id.clone(),slides});
+                                                    }
+                                                    if response.dnd_hover_payload::<slide_selection::SlideDrag>().is_some(){
+                                                        let after=ui.input(|i|i.pointer.hover_pos().is_some_and(|p|p.x>rect.center().x));
+                                                        ui.painter().vline(if after{rect.right()+5.}else{rect.left()-5.},rect.y_range(),Stroke::new(3.,BLUE));
+                                                        if let Some(payload)=response.dnd_release_payload::<slide_selection::SlideDrag>(){
+                                                            slide_drop=Some((payload,presentation.id.clone(),si+usize::from(after),ui.input(|i|i.modifiers.alt||i.modifiers.command)));
+                                                        }
+                                                    }
+                                                    if let Some(action)=response.dnd_release_payload::<views::DropAction>(){
+                                                        action_drop=Some((slide.id.clone(),(*action).clone()));
+                                                    }
+                                                    if self.workspace.settings.cues.contains_key(&slide.id){
+                                                        Icon::Lightning.paint(ui,canvas.right_top()+Vec2::new(-12.,10.),16.,ORANGE);
+                                                    }
+                                                    if response.dnd_hover_payload::<media::MediaDrag>().is_some(){
+                                                        ui.painter().rect_stroke(rect,1.,Stroke::new(2.,GREEN),egui::StrokeKind::Inside);
+                                                        if let Some(payload)=response.dnd_release_payload::<media::MediaDrag>(){
+                                                            media_drop=Some((pi,si,payload.asset.clone()));
+                                                        }
+                                                    }
                                                     if response.clicked() {
                                                         if let Some(playlist) = &playlist {
                                                             self.ui_state.library_occurrence = Some(
                                                                 (playlist.id.clone(), occurrence),
                                                             );
                                                         }
-                                                        take = Some((pi, position));
+                                                        let mods=ui.input(|i|i.modifiers);
+                                                        if mods.shift || mods.command || mods.ctrl || mods.alt {
+                                                            selected_range=Some((pi,position,mods));
+                                                        }else if !response.double_clicked() { take=Some((pi,position)); }
                                                     }
-                                                    if response.double_clicked() {
+                                                    if response.double_clicked() && ui.input(|i|i.modifiers.is_none()) {
                                                         edit = Some((pi, si));
                                                     }
-                                                    if let Some(action) = slide_context_menu(
-                                                        &response,
-                                                        si,
-                                                        presentation.slides.len(),
-                                                        self.workspace.language == "ru",
-                                                    ) {
+                                                    if response.secondary_clicked(){
+                        if let Some(playlist)=&playlist{self.ui_state.library_occurrence=Some((playlist.id.clone(),occurrence));}
+                        if !self.ui_state.slide_selection.contains(&presentation.id,&slide.id){selected_range=Some((pi,position,egui::Modifiers::NONE));}
+                    }
+                    if let Some(action)=if desktop {self.slide_popup(&response,slide,presentation.slides.len()).map(SlideMenuAction::Desktop)}
+                    else {slide_context_menu(&response,si,presentation.slides.len(),self.workspace.language=="ru")} {
                                                         menu_action =
                                                             Some((pi, si, position, action));
                                                     }
                                                 });
                                             }
                                         });
-                                        if (row_index + 1) * columns < order.len() {
+                                        if row_index+1<rows.len(){
                                             ui.add_space(12.);
                                         }
                                     }
                                 }
-                                GridMode::Table | GridMode::Easy => {
+                                GridMode::Table | GridMode::Easy | GridMode::Grid => {
                                     let easy = self.ui_state.grid_mode == GridMode::Easy;
                                     for (position, &si) in order.iter().enumerate() {
                                         let slide = &presentation.slides[si];
-                                        let selected = selected_position == Some(position);
+                                        let selected = is_selected(position,slide);
                                         let playing = live_position == Some(position);
-                                        let response = egui::Frame::new()
-                                            .fill(if selected {
+                                        let response=if desktop{
+                                            let (r,response)=ui.allocate_exact_size(Vec2::new(ui.available_width(),94.),Sense::hover());
+                                            let body=egui::Rect::from_min_max(r.min+Vec2::new(26.,2.),r.max-Vec2::splat(2.));
+                                            let num=egui::Rect::from_min_size(r.min,Vec2::new(25.,r.height()));
+                                            ui.painter().rect_filled(num,0.,Color32::from_gray(109));
+                                            ui.painter().text(num.center(),egui::Align2::CENTER_CENTER,format!("{}",position+1),egui::FontId::proportional(12.),Color32::WHITE);
+                                            let thumb=egui::Rect::from_min_size(body.min,Vec2::new(160.,90.));
+                                            let detail=egui::Rect::from_min_max(thumb.right_top(),body.max);
+                                            if view_options.checkerboard{checkerboard(ui,thumb);}else{let [r,g,b,a]=view_options.background;ui.painter().rect_filled(thumb,0.,Color32::from_rgba_unmultiplied(r,g,b,a));}
+                                            paint_media_thumbnail(&mut self.renderer, &mut self.posters, ui, thumb, slide);
+                                            cue_badges(ui,slide,thumb);
+                                            let bg=if playing{Color32::from_rgb(67,50,34)}else if selected{Color32::from_rgb(0,122,246)}else{Color32::from_gray(30)};
+                                            ui.painter().rect_filled(detail,0.,bg);
+                                            ui.painter().line_segment([r.left_bottom(),r.right_bottom()],Stroke::new(1.,Color32::from_gray(65)));
+                                            let title=if !slide.name.is_empty() && view_options.slide_names{slide.name.as_str()}
+                                                else if position>0 && presentation.slides[order[position-1]].group==slide.group{""}
+                                                else if slide.group.is_empty(){self.tr("Group","Группа")}else{&slide.group};
+                                            if !title.is_empty(){ui.painter().text(detail.min+Vec2::new(11.,6.),egui::Align2::LEFT_TOP,title,egui::FontId::proportional(12.),Color32::from_gray(229));}
+                                            let frame=egui::Rect::from_min_max(detail.min+Vec2::new(7.,if title.is_empty(){6.}else{25.}),detail.max);
+                                            if frame.width()>10.{draw_text_view(&mut self.renderer,ui,slide,frame,&view_options,true);}
+                                            if playing{ui.painter().rect_stroke(body,0.,Stroke::new(2.,if presentation.announcement{GREEN}else{ORANGE}),egui::StrokeKind::Outside);}
+                                            response
+                                        }else{egui::Frame::new()
+                                            .stroke(if playing&&desktop{Stroke::new(2.,if presentation.announcement{GREEN}else{ORANGE})}else{Stroke::NONE})
+                                            .fill(if playing&&desktop{Color32::from_rgb(65,50,35)}else if selected {
                                                 Color32::from_rgb(46, 71, 99)
                                             } else {
                                                 Color32::from_rgb(37, 37, 37)
                                             })
-                                            .inner_margin(7)
+                                            .inner_margin(if desktop{2}else{7})
                                             .show(ui, |ui| {
+                                                ui.set_min_width(ui.available_width());
                                                 ui.horizontal_top(|ui| {
                                                     ui.colored_label(
-                                                        group_color(&slide.group),
+                                                        if desktop{Color32::WHITE}else{group_color(&slide.group)},
                                                         format!("{}", position + 1),
                                                     );
                                                     if !easy {
                                                         let (rect, _) = ui.allocate_exact_size(
-                                                            Vec2::new(106.0, 60.0),
+                                                            if desktop{Vec2::new(160.,90.)}else{Vec2::new(106.0, 60.0)},
                                                             Sense::hover(),
                                                         );
                                                         if view_options.checkerboard {
                                                             checkerboard(ui, rect);
                                                         }
-                                                        paint_thumbnail(
-                                                            &mut self.renderer,
-                                                            ui,
-                                                            rect,
-                                                            slide,
-                                                            &RenderOptions::default(),
-                                                        );
+                                                        paint_media_thumbnail(&mut self.renderer, &mut self.posters, ui, rect, slide);
+                                                        cue_badges(ui,slide,rect);
                                                     }
                                                     ui.vertical(|ui| {
                                                         ui.strong(if slide.group.is_empty() {
@@ -856,7 +1367,7 @@ impl App {
                                                             );
                                                         }
                                                     });
-                                                    if playing {
+                                                    if playing&&!desktop {
                                                         ui.colored_label(
                                                             ORANGE,
                                                             self.tr("LIVE", "В ЭФИРЕ"),
@@ -864,27 +1375,37 @@ impl App {
                                                     }
                                                 });
                                             })
-                                            .response;
+                                            .response};
+                                        if self.ui_state.grid_reveal_slide.as_ref()==Some(&slide.id){
+                                            response.scroll_to_me(Some(egui::Align::Center));
+                                            self.ui_state.grid_reveal_slide=None;
+                                        }
                                         let click = ui.interact(
                                             response.rect,
                                             response.id.with("take"),
                                             Sense::click(),
                                         );
-                                        if click.clicked() {
-                                            take = Some((pi, position));
+                                        if let Some(action)=click.dnd_release_payload::<views::DropAction>(){
+                                            action_drop=Some((presentation.slides[si].id.clone(),(*action).clone()));
                                         }
-                                        if click.double_clicked() {
+                                        if click.clicked() {
+                                            if let Some(playlist)=&playlist{self.ui_state.library_occurrence=Some((playlist.id.clone(),occurrence));}
+                                            let mods=ui.input(|i|i.modifiers);
+                                            if mods.shift || mods.command || mods.ctrl || mods.alt { selected_range=Some((pi,position,mods)); }
+                                            else if !click.double_clicked(){take=Some((pi,position));}
+                                        }
+                                        if click.double_clicked() && ui.input(|i|i.modifiers.is_none()) {
                                             edit = Some((pi, si));
                                         }
-                                        if let Some(action) = slide_context_menu(
-                                            &click,
-                                            si,
-                                            presentation.slides.len(),
-                                            self.workspace.language == "ru",
-                                        ) {
+                                        if click.secondary_clicked(){
+                        if let Some(playlist)=&playlist{self.ui_state.library_occurrence=Some((playlist.id.clone(),occurrence));}
+                        if !self.ui_state.slide_selection.contains(&presentation.id,&slide.id){selected_range=Some((pi,position,egui::Modifiers::NONE));}
+                    }
+                    if let Some(action)=if desktop {self.slide_popup(&click,slide,presentation.slides.len()).map(SlideMenuAction::Desktop)}
+                    else {slide_context_menu(&click,si,presentation.slides.len(),self.workspace.language=="ru")} {
                                             menu_action = Some((pi, si, position, action));
                                         }
-                                        ui.add_space(4.0);
+                                        if !desktop{ui.add_space(4.0);}
                                     }
                                 }
                             });
@@ -901,45 +1422,54 @@ impl App {
                 }
             });
         ui.spacing_mut().item_spacing.y = vertical_spacing;
+        if let Some((id, action)) = action_drop {
+            self.begin_slide_action(id, action);
+        }
+        if let Some((payload, destination, at, copy)) = slide_drop {
+            self.drop_slides(&payload, &destination, at, copy);
+        }
+        if let Some((pi, si, asset)) = media_drop
+            && let Some(asset) = self.workspace.media.iter().find(|m| m.id == asset).cloned()
+        {
+            self.checkpoint();
+            self.workspace.presentations[pi].slides[si].media = Some(asset);
+        }
+        if let Some((pi, position, mods)) = selected_range {
+            let p = &self.workspace.presentations[pi];
+            let order = features::arrangement_order(p, p.selected_arrangement.as_deref());
+            self.select_slide_range(pi, position, &order, mods.shift, mods.command || mods.ctrl);
+        }
         if let Some((pi, si, position, action)) = menu_action {
+            let p = &self.workspace.presentations[pi];
+            if !self
+                .ui_state
+                .slide_selection
+                .contains(&p.id, &p.slides[si].id)
+            {
+                self.ui_state.slide_selection.clear();
+            }
             self.selected_presentation = pi;
             self.selected_slide = si;
             self.selected_object = None;
             match action {
+                SlideMenuAction::Desktop(a) => self.cue_action(ui.ctx(), a),
                 SlideMenuAction::Take => take = Some((pi, position)),
                 SlideMenuAction::Edit => edit = Some((pi, si)),
-                SlideMenuAction::Duplicate => self.duplicate_slide(si),
+                SlideMenuAction::Duplicate => self.insert_slide_copies(self.selected_slides()),
                 SlideMenuAction::MoveUp | SlideMenuAction::MoveDown => {
-                    let next = if matches!(action, SlideMenuAction::MoveUp) {
-                        si.checked_sub(1)
-                    } else {
-                        si.checked_add(1)
-                    };
-                    if let Some(next) = next
-                        && next < self.workspace.presentations[pi].slides.len()
-                    {
-                        self.checkpoint();
-                        self.workspace.presentations[pi].slides.swap(si, next);
-                        self.selected_slide = next;
-                        self.features.playback_selection = None;
-                    }
+                    self.move_selected_slides(matches!(action, SlideMenuAction::MoveDown))
                 }
-                SlideMenuAction::Delete => {
-                    if self.workspace.presentations[pi].slides.len() > 1 {
-                        self.checkpoint();
-                        self.workspace.presentations[pi].slides.remove(si);
-                        self.selected_slide =
-                            si.min(self.workspace.presentations[pi].slides.len() - 1);
-                        self.features.playback_selection = None;
-                    }
-                }
+                SlideMenuAction::Delete => self.delete_selected_slides(),
             }
         }
         if let Some((pi, position)) = take {
+            self.ui_state.slide_selection.clear();
+            self.selected_object = None;
             self.selected_presentation = pi;
             self.take_order_position(position);
         }
         if let Some((pi, si)) = edit {
+            self.ui_state.slide_selection.clear();
             self.selected_presentation = pi;
             self.selected_slide = si;
             self.selected_object = None;

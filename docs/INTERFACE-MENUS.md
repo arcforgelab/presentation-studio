@@ -1,10 +1,19 @@
-# Application menus
+# Desktop application menus
+
+The default operator uses `ui_desktop_menu.rs` and dispatches through `ui_menu.rs`. File, Edit, Presentation, Screens, View, Window and Help share their routes with the command palette. The 24-point title/menu row and 64-point toolbar form the desktop header. The compact toolbar is available with `--compact-toolbar`.
+
+Use Ctrl+Shift+K for commands in desktop mode, Ctrl+Shift+P for overlays, Ctrl+Shift+V for the media bin, Ctrl+Shift+C for timers and Ctrl+P for local print preview. Ctrl+S returns to Show. Window → New Windowed Output creates independently closable audience and stage copies. View → Preview changes the operator's own monitor. See [the current verification report](VERIFICATION-0.2.9.md).
+
+Both Help menus include **All features**. This action opens the [Studio catalog](https://studio.ekkya.ru/features/) in the default browser. The local Knowledge Base, What’s New and Release Notes link to the same page. Opening it leaves the active slide and the output windows unchanged.
+
+## Earlier compact UI notes
+
 
 The menu hierarchy is implemented in `apps/presenter/src/ui_menu.rs` and used by the existing native operator toolbar. The source for command families and grouping is the `MenuLayout` resource from the supplied ProPresenter Windows installation, identified as 21.3.1. It is a behavioral reference, not proof of pixel correspondence with the macOS 21.4 menu bar.
 
 The main screenshot's 46-point toolbar remains unchanged in height. F10 or Status → Application menu opens the application's menu row. Alt+F, Alt+E, Alt+P, Alt+S, Alt+V, Alt+W and Alt+H open File, Edit, Presentation, Screens, View, Window and Help respectively. These Latin accelerators are the same in both interface languages. Tab and Enter use egui's focus and menu controls; Escape closes the current popup, then the menu window. Opening a menu prevents slide navigation shortcuts from reaching the live show.
 
-The hierarchy includes Presentation Studio, File, Edit, Presentation, Screens, View, Window and Help. File contains New, Import and Export. Presentation contains Clear and Clear groups. Screens contains Audience and Stage. View contains Slide view and Preview. The Slide Editor also exposes Insert and Arrange using the same commands as its toolbar and context menu. Current view, output state, slide view, continuous-playlist layout and right-panel selection have checked states. Commands requiring a selection, undo history, retained clipboard data or a connected show process are disabled when the corresponding context is absent.
+The hierarchy includes Ekkya Studio, File, Edit, Presentation, Screens, View, Window and Help. File contains New, Import and Export. Presentation contains Clear and Clear groups. Screens contains Audience and Stage. View contains Slide view and Preview. The Slide Editor also exposes Insert and Arrange using the same commands as its toolbar and context menu. Current view, output state, slide view, continuous-playlist layout and right-panel selection have checked states. Commands requiring a selection, undo history, retained clipboard data or a connected show process are disabled when the corresponding context is absent.
 
 Ctrl+Shift+P opens command search. Search accepts English or Russian command names regardless of the selected interface language. Up and Down move through matches; Enter executes the selected enabled command. Pointer menus, shortcuts and search invoke the same command dispatch. On macOS shortcut labels use Command and Option.
 

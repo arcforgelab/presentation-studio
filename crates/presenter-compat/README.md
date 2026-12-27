@@ -76,17 +76,33 @@ Implemented:
   still require verification. Opaque metadata remains byte-preserved and may
   contain legacy dependencies the exporter cannot discover or rewrite.
 - `import_workspace_with_assets` (also directory dispatch through
-  `import_path_with_assets`) imports a copied Documents workspace: native library
-  presentations, installed themes, assets and flat projections of playlists.
+  `import_path_with_assets`) imports native presentations, installed themes,
+  assets and flat playlist projections from a copied Documents workspace.
   Media cues become application media presentations so their order is usable.
   Original playlist trees are returned separately in `native_playlists` and must
-  be saved with the source-profile backup. Hidden/header entries, smart folders,
-  per-item arrangements and unsupported cue actions are reported. Identical
-  native documents are coalesced; conflicting presentation UUIDs fail atomically.
-- Extraction/directory preflight rejects traversal, symlinks, special files,
-  case collisions, excessive depth, entry count and sizes. Files are copied to
-  generated names; a failed workspace import removes all staging content.
-  Limits are 4096 files, 128 MiB per entry and 512 MiB total.
+  be saved with the source-profile backup. Visible headers retain their colors
+  and positions. Placeholders become empty slides. Hidden items, smart folders,
+  per-item arrangements and unsupported actions stay in the original trees.
+  Identical native documents are coalesced. Conflicting presentation UUIDs fail
+  atomically.
+- `import_workspace_for_migration` additionally returns library folders,
+  including empty ones, LibraryData, playlist templates and an index for
+  matching Stage and Props media from an optional second directory. It accepts
+  configuration-only profiles. Presentations with duplicate document UUIDs get
+  independent working copies and keep the original bytes. The migrator persists
+  the original templates, unreadable documents and legacy .pro6 files with the
+  other native sources. Use a separate destination outside both source trees.
+- For ZIP-wrapped `.pro` and `.proTheme` files with a single native document,
+  directory import extracts each archive's media into its own folder before
+  resolving links to other workspace assets. The migrator also keeps the outer
+  ZIP bytes. Both the wrapper and its expanded contents count against directory
+  limits. Unsupported files in Libraries, Themes and Playlists are reported.
+- Directory scans reject links, Windows reparse points, special files and
+  case-colliding media paths. They allow 65,536 entries across both roots and up
+  to 32 levels. Native playlists allow 4,096 nodes and 65,536 items per document.
+  ZIP imports allow 4,096 entries. Both routes cap individual documents at
+  128 MiB, total metadata at 512 MiB, media files at 16 GiB each and combined
+  size at 64 GiB. The Studio package format has separate export limits.
 
 Not implemented: qualified native archive export, full native playlist editing,
 embedded fonts, all native action execution, complex paths/fills/effects, exact

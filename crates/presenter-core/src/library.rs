@@ -3,6 +3,38 @@ use crate::{Color, MediaKind, Playlist, Workspace};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+/// A library is an exclusive home for a presentation. Unassigned documents
+/// belong to Default, including those from pre-library workspaces. Playlists
+/// reference documents independently, regardless of their home.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Library {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub presentation_ids: Vec<String>,
+}
+impl Workspace {
+    pub fn library_of(&self, document: &str) -> Option<&str> {
+        self.libraries
+            .iter()
+            .find(|l| l.presentation_ids.iter().any(|id| id == document))
+            .map(|l| l.id.as_str())
+    }
+    pub fn move_document(&mut self, document: &str, library: Option<&str>) -> Result<(), String> {
+        if !self.presentations.iter().any(|p| p.id == document)
+            || library.is_some_and(|key| !self.libraries.iter().any(|l| l.id == key))
+        {
+            return Err("Unknown presentation or library".into());
+        }
+        for entry in &mut self.libraries {
+            entry.presentation_ids.retain(|id| id != document);
+            if library == Some(entry.id.as_str()) {
+                entry.presentation_ids.push(document.to_owned());
+            }
+        }
+        Ok(())
+    }
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlaylistSection {
     pub id: String,
@@ -20,6 +52,8 @@ pub enum MediaCollectionKind {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MediaCollection {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder: bool,
     pub id: String,
     pub name: String,
     #[serde(default)]
@@ -76,6 +110,27 @@ pub(crate) fn validate_library(workspace: &Workspace) -> Result<(), String> {
     }
     let valid_name = |value: &str| value.len() <= 1024;
     let valid_id = |value: &str| !value.is_empty() && value.len() <= 256;
+    let mut library_ids = HashSet::new();
+    let mut library_names = HashSet::from(["default".to_owned()]);
+    let mut assigned = HashSet::new();
+    let docs: HashSet<_> = workspace.presentations.iter().map(|p| &p.id).collect();
+    if workspace.libraries.len() > 4096 {
+        return Err("Too many libraries".into());
+    }
+    for library in &workspace.libraries {
+        if !valid_id(&library.id)
+            || !library_ids.insert(&library.id)
+            || library.name.trim().is_empty()
+            || !valid_name(&library.name)
+            || !library_names.insert(library.name.trim().to_lowercase())
+            || library
+                .presentation_ids
+                .iter()
+                .any(|id| !docs.contains(id) || !assigned.insert(id))
+        {
+            return Err("Invalid or duplicate library, name or document assignment".into());
+        }
+    }
     let mut playlist_ids = HashSet::new();
     for playlist in &workspace.playlists {
         if !valid_id(&playlist.id)
@@ -149,6 +204,31 @@ mod tests {
     use super::*;
     use crate::{MediaAsset, new_id};
     #[test]
+    fn library_moves_do_not_change_playlists_or_document_categories() {
+        let mut work = Workspace::demo();
+        let playlists = work.playlists.clone();
+        let p = work.presentations[0].clone();
+        work.libraries.push(Library {
+            id: "a".into(),
+            name: "Молодёжь".into(),
+            presentation_ids: vec![],
+        });
+        work.move_document(&p.id, Some("a")).unwrap();
+        assert_eq!(work.library_of(&p.id), Some("a"));
+        assert!(work.move_document(&p.id, Some("missing")).is_err());
+        work.validate().unwrap();
+        let copy: Workspace = serde_json::from_slice(&serde_json::to_vec(&work).unwrap()).unwrap();
+        assert_eq!(copy.library_of(&p.id), Some("a"));
+        assert_eq!(copy.presentations[0], p);
+        assert_eq!(copy.playlists, playlists);
+        work.libraries[0].presentation_ids.push(p.id.clone());
+        assert!(work.validate().is_err());
+        work.move_document(&p.id, None).unwrap();
+        assert_eq!(work.library_of(&p.id), None);
+        work.validate().unwrap();
+    }
+
+    #[test]
     fn section_boundaries_follow_occurrences_through_insert_remove_and_global_delete() {
         let mut playlist = Playlist {
             id: "p".into(),
@@ -173,6 +253,8 @@ mod tests {
     fn collection_links_and_types_are_validated_and_legacy_workspaces_keep_defaults() {
         let mut workspace = Workspace::demo();
         let asset = MediaAsset {
+            markers: Vec::new(),
+            presentation: Default::default(),
             id: new_id(),
             name: "Music".into(),
             path: "music.wav".into(),
@@ -182,6 +264,7 @@ mod tests {
         };
         workspace.media.push(asset.clone());
         workspace.media_collections.push(MediaCollection {
+            folder: false,
             id: "audio".into(),
             name: "Playlist".into(),
             parent_id: None,

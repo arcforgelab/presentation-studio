@@ -1,6 +1,8 @@
 //! Offline, transactional workspace persistence and an FTS5 presentation index.
 //! SQLite is authoritative. An atomically replaced JSON snapshot supports manual recovery.
 mod bundle;
+pub use bundle::visit_media_paths;
+mod workspaces;
 use presenter_core::{Presentation, Workspace};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
@@ -8,6 +10,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
+pub use workspaces::LocalWorkspace;
 pub type Result<T> = std::result::Result<T, StoreError>;
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -25,6 +28,9 @@ pub enum StoreError {
 pub struct Store {
     connection: Connection,
     directory: PathBuf,
+    snapshot_warning: std::cell::RefCell<Option<String>>,
+    // Detect a second operator or a restored backup before replacing a newer library.
+    observed_document: std::cell::RefCell<Option<String>>,
 }
 impl Store {
     pub fn open(directory: &Path) -> Result<Self> {
@@ -32,13 +38,23 @@ impl Store {
         let connection = Connection::open(directory.join("library.sqlite3"))?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS workspace_slots(id TEXT PRIMARY KEY,document TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS workspace (singleton INTEGER PRIMARY KEY CHECK(singleton=1),document TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS presentations (id TEXT PRIMARY KEY NOT NULL,name TEXT NOT NULL,document TEXT NOT NULL);
             CREATE VIRTUAL TABLE IF NOT EXISTS presentation_search USING fts5(id UNINDEXED,name,content,tokenize='unicode61 remove_diacritics 2');
             CREATE TABLE IF NOT EXISTS native_sources (id TEXT PRIMARY KEY NOT NULL,document BLOB NOT NULL);")?;
+        let document = connection
+            .query_row(
+                "SELECT document FROM workspace WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
         Ok(Self {
+            observed_document: std::cell::RefCell::new(document),
             connection,
             directory: directory.to_path_buf(),
+            snapshot_warning: Default::default(),
         })
     }
     pub fn directory(&self) -> &Path {
@@ -56,6 +72,7 @@ impl Store {
         if let Some(data) = data {
             let ws: Workspace = serde_json::from_str(&data)?;
             ws.validate().map_err(StoreError::Invalid)?;
+            self.observed_document.replace(Some(data));
             return Ok(Some(ws));
         }
         let snapshot = self.directory.join("workspace.json");
@@ -80,7 +97,25 @@ impl Store {
         workspace.validate().map_err(StoreError::Invalid)?;
         let data = serde_json::to_string_pretty(workspace)?;
         let tx = self.connection.unchecked_transaction()?;
-        tx.execute("INSERT INTO workspace(singleton,document) VALUES(1,?1) ON CONFLICT(singleton) DO UPDATE SET document=excluded.document",[&data])?;
+        self.write_workspace(&tx, workspace, &data)?;
+        tx.commit()?;
+        self.recovery_copy(data);
+        Ok(())
+    }
+    fn write_workspace(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        workspace: &Workspace,
+        data: &str,
+    ) -> Result<()> {
+        let changed = if let Some(previous) = self.observed_document.borrow().as_deref() {
+            tx.execute("UPDATE workspace SET document=?1 WHERE singleton=1 AND (document=?2 OR document=?1)",params![&data,previous])?
+        } else {
+            tx.execute("INSERT INTO workspace(singleton,document) VALUES(1,?1) ON CONFLICT(singleton) DO NOTHING",[&data])?
+        };
+        if changed == 0 {
+            return Err(StoreError::Invalid("The library changed in another window. Save a separate package before reopening this workspace.".into()));
+        }
         tx.execute("DELETE FROM presentations", [])?;
         tx.execute("DELETE FROM presentation_search", [])?;
         for p in &workspace.presentations {
@@ -99,9 +134,18 @@ impl Store {
                 params![p.id, p.name, text],
             )?;
         }
-        tx.commit()?;
-        atomic_write(&self.directory.join("workspace.json"), data.as_bytes())?;
         Ok(())
+    }
+    fn recovery_copy(&self, data: String) {
+        // Once the authoritative SQLite transaction has committed, a failure
+        // writing the recovery copy must not make the UI roll back just its RAM
+        // and then overwrite that committed document during the next autosave.
+        let snapshot = atomic_write(&self.directory.join("workspace.json"), data.as_bytes());
+        *self.snapshot_warning.borrow_mut() = snapshot.err().map(|e| e.to_string());
+        self.observed_document.replace(Some(data));
+    }
+    pub fn snapshot_warning(&self) -> Option<String> {
+        self.snapshot_warning.borrow().clone()
     }
     pub fn save_presentation(&self, presentation: &Presentation) -> Result<()> {
         let mut ws = self.load_workspace()?.unwrap_or_default();
@@ -156,9 +200,54 @@ impl Store {
             )
             .optional()?)
     }
+    /// Both the operator and the independent show can read embedded fonts.
+    /// Never create a library from a runtime or follow file paths in a bundle.
+    pub fn read_fonts(
+        directory: &Path,
+        workspace: &Workspace,
+    ) -> Result<presenter_core::WorkspaceFonts> {
+        use presenter_core::{MAX_FONT_BYTES, MAX_WORKSPACE_FONT_BYTES, MAX_WORKSPACE_FONTS};
+        if workspace.font_sources().next().is_none() {
+            return Ok(Default::default());
+        }
+        let db = Connection::open_with_flags(
+            directory.join("library.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let mut query = db.prepare(
+            "SELECT document FROM native_sources WHERE id=?1 AND length(document) BETWEEN 1 AND ?2",
+        )?;
+        let mut fonts = Vec::new();
+        let mut remaining = MAX_WORKSPACE_FONT_BYTES;
+        for source in workspace.font_sources() {
+            if fonts.len() >= MAX_WORKSPACE_FONTS {
+                return Err(StoreError::Invalid("Too many embedded fonts".into()));
+            }
+            let bytes: Vec<u8> = query
+                .query_row(params![source.id, remaining.min(MAX_FONT_BYTES)], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .ok_or_else(|| {
+                    StoreError::Invalid(format!("Missing or oversized font — {}", source.name))
+                })?;
+            remaining -= bytes.len();
+            fonts.push(std::sync::Arc::new(bytes));
+        }
+        Ok(fonts.into())
+    }
     /// Copies assets into application-owned storage using an opaque name and atomic replacement.
     pub fn import_asset(&self, source: &Path) -> Result<PathBuf> {
-        let directory = self.directory.join("media");
+        Self::copy_asset(&self.directory, source, |_| true)
+    }
+    /// Streaming copy usable off the UI thread. No database connection or
+    /// workspace lock is held. Cancellation drops the uncommitted temp file.
+    pub fn copy_asset(
+        root: &Path,
+        source: &Path,
+        mut progress: impl FnMut(u64) -> bool,
+    ) -> Result<PathBuf> {
+        let directory = root.join("media");
         fs::create_dir_all(&directory)?;
         let extension = source
             .extension()
@@ -169,9 +258,32 @@ impl Store {
         let dest = directory.join(format!("{}{extension}", uuid::Uuid::new_v4()));
         let mut source = fs::File::open(source)?;
         let mut temp = tempfile::NamedTempFile::new_in(&directory)?;
-        std::io::copy(&mut source, &mut temp)?;
+        let meta = source.metadata()?;
+        if !meta.is_file() {
+            return Err(StoreError::Invalid("Select a regular media file".into()));
+        }
+        let size = meta.len();
+        let mut buf = vec![0; 256 * 1024];
+        let mut written = 0;
+        loop {
+            let n = source.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            written += n as u64;
+            if written > size {
+                return Err(StoreError::Invalid("Media changed during copy".into()));
+            }
+            temp.write_all(&buf[..n])?;
+            if !progress(n as u64) {
+                return Err(StoreError::Invalid("Media import cancelled".into()));
+            }
+        }
+        if written != size {
+            return Err(StoreError::Invalid("Media changed during copy".into()));
+        }
         temp.as_file().sync_all()?;
-        temp.persist(&dest).map_err(|e| e.error)?;
+        temp.persist_noclobber(&dest).map_err(|e| e.error)?;
         sync_directory(&directory)?;
         Ok(dest)
     }
@@ -202,6 +314,63 @@ fn sync_directory(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_large_copy_leaves_no_partial_or_modified_source() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("movie.mp4");
+        let src = fs::File::create(&file).unwrap();
+        src.set_len(5 * 1024 * 1024).unwrap();
+        let mut done = 0;
+        assert!(
+            Store::copy_asset(root.path(), &file, |bytes| {
+                done += bytes;
+                done < 400000
+            })
+            .is_err()
+        );
+        assert_eq!(done, 512 * 1024);
+        assert_eq!(fs::read_dir(root.path().join("media")).unwrap().count(), 0);
+        assert_eq!(file.metadata().unwrap().len(), 5 * 1024 * 1024);
+    }
+    #[test]
+    fn stale_operator_cannot_replace_a_newer_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let first = Store::open(root.path()).unwrap();
+        let second = Store::open(root.path()).unwrap();
+        let mut ws = Workspace::demo();
+        first.save_workspace(&ws).unwrap();
+        assert!(second.save_workspace(&Workspace::default()).is_err());
+        let stale = second.load_workspace().unwrap().unwrap();
+        ws.name = "Newer".into();
+        first.save_workspace(&ws).unwrap();
+        assert!(second.save_workspace(&stale).is_err());
+        assert_eq!(second.load_workspace().unwrap().unwrap().name, "Newer");
+    }
+
+    #[test]
+    fn failed_recovery_file_does_not_undo_an_authoritative_database_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        std::fs::create_dir(root.path().join("workspace.json")).unwrap();
+        let mut ws = Workspace::demo();
+        store.save_workspace(&ws).unwrap();
+        assert!(store.snapshot_warning().is_some());
+        assert_eq!(
+            Store::open(root.path())
+                .unwrap()
+                .load_workspace()
+                .unwrap()
+                .unwrap()
+                .name,
+            ws.name
+        );
+        std::fs::remove_dir(root.path().join("workspace.json")).unwrap();
+        ws.name = "Next save".into();
+        store.save_workspace(&ws).unwrap();
+        assert!(store.snapshot_warning().is_none());
+    }
+
     #[test]
     fn offline_reopen_and_cyrillic_prefix_search() {
         let dir = tempfile::tempdir().unwrap();

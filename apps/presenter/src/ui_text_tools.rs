@@ -5,6 +5,10 @@ impl App {
         if !self.ui_state.text_tools_open {
             return;
         }
+        if self.ui_state.desktop_layout {
+            self.desktop_text_palette(ctx);
+            return;
+        }
         let Some(slide) = self.slide().cloned() else {
             self.ui_state.text_tools_open = false;
             return;

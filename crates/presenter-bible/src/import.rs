@@ -21,7 +21,9 @@ fn normalized(text: &str) -> String {
 }
 pub(crate) fn parse(bytes: &[u8]) -> Result<Source> {
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-    let mut source = if bytes.iter().copied().find(|b| !b.is_ascii_whitespace()) == Some(b'{') {
+    let mut source = if bytes.starts_with(b"PK\x03\x04") {
+        crate::rvbible::parse(bytes)?
+    } else if bytes.iter().copied().find(|b| !b.is_ascii_whitespace()) == Some(b'{') {
         serde_json::from_slice(bytes)?
     } else {
         parse_xml(bytes)?
@@ -29,7 +31,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Source> {
     validate(&mut source)?;
     Ok(source)
 }
-fn validate(source: &mut Source) -> Result<()> {
+pub(crate) fn validate(source: &mut Source) -> Result<()> {
     source.id = source.id.trim().to_string();
     source.name = normalized(&source.name);
     if source.id.is_empty()
@@ -47,7 +49,7 @@ fn validate(source: &mut Source) -> Result<()> {
     let mut keys = HashSet::new();
     let mut aliases = BTreeMap::new();
     for (alias, book) in &source.aliases {
-        let alias = alias.trim().to_lowercase();
+        let alias = crate::book_key(alias);
         let book = normalized(book);
         if alias.is_empty() {
             continue;
@@ -77,7 +79,7 @@ fn validate(source: &mut Source) -> Result<()> {
         if !keys.insert((v.book.to_lowercase(), v.chapter, v.verse)) {
             return Err(invalid(format!("duplicate verse: {}", v.reference())));
         }
-        let alias = v.book.to_lowercase();
+        let alias = crate::book_key(&v.book);
         if let Some(prior) = aliases.insert(alias.clone(), v.book.clone())
             && prior != v.book
         {

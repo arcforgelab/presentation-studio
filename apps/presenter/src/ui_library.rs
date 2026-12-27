@@ -153,8 +153,10 @@ fn presentation_row(
     library: &str,
     selected: bool,
 ) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 24.0),
+        Sense::click_and_drag(),
+    );
     if selected || response.hovered() {
         ui.painter().rect_filled(
             rect,
@@ -212,34 +214,78 @@ fn section_row(ui: &mut egui::Ui, section: &PlaylistSection) -> egui::Response {
     response.on_hover_text(&section.name)
 }
 
+#[derive(Clone)]
+struct LibraryDrag {
+    document: String,
+    source: Option<(String, usize)>,
+}
+
 enum Entry {
     Section(PlaylistSection),
-    Presentation(usize, Option<usize>),
+    Presentation(String, Option<usize>),
 }
 
 impl App {
-    fn library_create_playlist(&mut self) {
+    fn drop_document(&mut self, payload: &LibraryDrag, list_id: &str, gap: usize, copy: bool) {
+        let Some(pi) = self
+            .workspace
+            .presentations
+            .iter()
+            .position(|p| p.id == payload.document)
+        else {
+            return;
+        };
+        let Some(li) = self
+            .workspace
+            .playlists
+            .iter()
+            .position(|l| l.id == list_id)
+        else {
+            return;
+        };
+        let list = &self.workspace.playlists[li];
+        let mut target = gap.min(list.presentation_ids.len());
+        let origin = payload
+            .source
+            .as_ref()
+            .filter(|(id, _)| id == list_id && !copy)
+            .map(|(_, index)| *index);
+        if let Some(index) = origin {
+            if list.presentation_ids.get(index) != Some(&payload.document) {
+                return;
+            }
+            target = target.saturating_sub(usize::from(index < target));
+            if index == target {
+                return;
+            }
+        }
         self.checkpoint();
-        let id = new_id();
-        self.workspace.playlists.push(Playlist {
-            id: id.clone(),
-            name: self.tr("New playlist", "Новый плейлист").into(),
-            presentation_ids: vec![],
-            sections: vec![],
-        });
-        self.ui_state.library_scope = LibraryScope::Playlist(id);
-        self.ui_state.library_occurrence = None;
+        let list = &mut self.workspace.playlists[li];
+        if let Some(index) = origin {
+            // Section markers describe gaps. Reordering within the list keeps
+            // their boundaries stable, including repeated document references.
+            list.presentation_ids.remove(index);
+            list.presentation_ids
+                .insert(target, payload.document.clone());
+        } else {
+            list.insert_presentation(target, payload.document.clone());
+        }
+        if self.ui_state.library_scope == LibraryScope::Playlist(list_id.into()) {
+            self.select_document(pi);
+            self.ui_state.library_occurrence = Some((list_id.into(), target));
+            self.ui_state.grid_scroll_target = self.ui_state.library_occurrence.clone();
+        }
     }
-
     pub(crate) fn sidebar(&mut self, root: &mut egui::Ui) {
         let panel = egui::Panel::left("library_sidebar")
             .default_size(self.ui_state.library_width)
             .resizable(true)
             .min_size(150.0)
-            .max_size(360.0)
+            .max_size((root.available_width() - 265.).clamp(150., 390.))
             .frame(egui::Frame::new().fill(DETAIL))
             .show(root, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let mut drop_document = None;
                 egui::Panel::bottom("library_filter")
                     .exact_size(24.0)
                     .frame(egui::Frame::new().fill(DETAIL))
@@ -320,22 +366,35 @@ impl App {
                                     Icon::Plus,
                                     self.tr("Add", "Добавить"),
                                 );
-                                egui::Popup::menu(&plus).show(|ui| {
-                                    if ui
-                                        .button(self.tr("New presentation", "Новая презентация"))
-                                        .clicked()
-                                    {
-                                        self.add_presentation();
-                                        ui.close();
-                                    }
-                                    if ui
-                                        .button(self.tr("New playlist", "Новый плейлист"))
-                                        .clicked()
-                                    {
-                                        self.library_create_playlist();
-                                        ui.close();
-                                    }
-                                });
+                                if self.ui_state.desktop_layout {
+                                    self.outline_menu(&plus);
+                                } else {
+                                    egui::Popup::menu(&plus).show(|ui| {
+                                        if ui
+                                            .button(
+                                                self.tr("New presentation", "Новая презентация"),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.begin_presentation();
+                                            ui.close();
+                                        }
+                                        if ui
+                                            .button(self.tr("New playlist", "Новый плейлист"))
+                                            .clicked()
+                                        {
+                                            self.library_create_playlist();
+                                            ui.close();
+                                        }
+                                        if ui
+                                            .button(self.tr("New Library", "Создать библиотеку"))
+                                            .clicked()
+                                        {
+                                            self.library_create_library();
+                                            ui.close();
+                                        }
+                                    });
+                                }
                                 if small_button(
                                     ui,
                                     egui::Rect::from_center_size(
@@ -363,42 +422,169 @@ impl App {
                                     .auto_shrink([false, false])
                                     .max_height((outline_height - 18.0).max(1.0))
                                     .show(ui, |ui| {
-                                        let categories: std::collections::BTreeSet<_> = self
-                                            .workspace
-                                            .presentations
-                                            .iter()
-                                            .map(|p| p.category.clone())
-                                            .filter(|category| {
-                                                !category.is_empty() && category != "Default"
-                                            })
-                                            .collect();
-                                        for category in categories {
-                                            if source_row(
-                                                ui,
-                                                &category,
-                                                &category,
-                                                self.ui_state.library_scope
-                                                    == LibraryScope::Category(category.clone()),
-                                                false,
-                                            )
-                                            .clicked()
-                                            {
-                                                self.ui_state.library_scope =
-                                                    LibraryScope::Category(category);
-                                                self.ui_state.library_occurrence = None;
+                                        ui.add_space(6.);
+                                        if !self.ui_state.desktop_layout {
+                                            let categories: std::collections::BTreeSet<_> = self
+                                                .workspace
+                                                .presentations
+                                                .iter()
+                                                .map(|p| p.category.clone())
+                                                .filter(|c| !c.is_empty() && c != "Default")
+                                                .collect();
+                                            for category in categories {
+                                                let scope =
+                                                    LibraryScope::Category(category.clone());
+                                                if source_row(
+                                                    ui,
+                                                    &category,
+                                                    &category,
+                                                    self.ui_state.library_scope == scope,
+                                                    false,
+                                                )
+                                                .clicked()
+                                                {
+                                                    self.focus_source(scope);
+                                                }
                                             }
                                         }
-                                        if source_row(
-                                            ui,
-                                            "default-library",
-                                            self.tr("Default", "Основная"),
-                                            self.ui_state.library_scope == LibraryScope::All,
-                                            false,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.ui_state.library_scope = LibraryScope::All;
-                                            self.ui_state.library_occurrence = None;
+                                        let mut sources = vec![(
+                                            LibraryScope::All,
+                                            "default-library".to_owned(),
+                                            if self.ui_state.desktop_layout {
+                                                "Default".to_owned()
+                                            } else {
+                                                self.tr("Default", "Основная").to_owned()
+                                            },
+                                        )];
+                                        sources.extend(self.workspace.libraries.iter().map(|l| {
+                                            (
+                                                LibraryScope::Library(l.id.clone()),
+                                                l.id.clone(),
+                                                l.name.clone(),
+                                            )
+                                        }));
+                                        for (scope, key, title) in sources {
+                                            let editing = self
+                                                .ui_state
+                                                .rename_source
+                                                .as_ref()
+                                                .is_some_and(|r| r.target == scope);
+                                            let r = source_row(
+                                                ui,
+                                                &key,
+                                                if editing { "" } else { &title },
+                                                self.ui_state.library_scope == scope,
+                                                false,
+                                            );
+                                            if r.clicked() && !editing {
+                                                self.focus_source(scope.clone());
+                                            }
+                                            if matches!(scope, LibraryScope::Library(_)) {
+                                                if r.double_clicked() {
+                                                    self.rename_source(
+                                                        scope.clone(),
+                                                        title.clone(),
+                                                        false,
+                                                    );
+                                                }
+                                                egui::Popup::context_menu(&r)
+                                                    .frame(toolbar::menu::menu_frame_for(
+                                                        self.ui_state.desktop_layout,
+                                                    ))
+                                                    .show(|ui| {
+                                                        if self.ui_state.desktop_layout {
+                                                            toolbar::menu::desktop_menu_style(ui);
+                                                            ui.set_width(202.);
+                                                            if toolbar::popovers::row(
+                                                                ui,
+                                                                self.tr("Rename", "Переименовать"),
+                                                                "",
+                                                                false,
+                                                                true,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                self.rename_source(
+                                                                    scope.clone(),
+                                                                    title.clone(),
+                                                                    false,
+                                                                );
+                                                                ui.close();
+                                                            }
+                                                            if toolbar::popovers::row(
+                                                                ui,
+                                                                self.tr("Delete", "Удалить"),
+                                                                "Delete",
+                                                                false,
+                                                                true,
+                                                            )
+                                                            .clicked()
+                                                                && let LibraryScope::Library(key) =
+                                                                    &scope
+                                                            {
+                                                                self.checkpoint();
+                                                                self.workspace
+                                                                    .libraries
+                                                                    .retain(|l| l.id != *key);
+                                                                self.focus_source(
+                                                                    LibraryScope::All,
+                                                                );
+                                                                ui.close();
+                                                            }
+                                                            toolbar::menu::desktop_menu_divider(ui);
+                                                            return;
+                                                        }
+                                                        if ui
+                                                            .button(
+                                                                self.tr("Rename", "Переименовать"),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            self.rename_source(
+                                                                scope.clone(),
+                                                                title.clone(),
+                                                                false,
+                                                            );
+                                                            ui.close();
+                                                        }
+                                                        if ui
+                                                            .button(self.tr(
+                                                                "New presentation",
+                                                                "Создать презентацию",
+                                                            ))
+                                                            .clicked()
+                                                        {
+                                                            self.focus_source(scope.clone());
+                                                            self.begin_presentation();
+                                                            ui.close();
+                                                        }
+                                                    });
+                                            }
+                                            if let Some(payload) =
+                                                r.dnd_release_payload::<LibraryDrag>()
+                                            {
+                                                let to = if let LibraryScope::Library(key) = &scope
+                                                {
+                                                    Some(key.as_str())
+                                                } else {
+                                                    None
+                                                };
+                                                if self.workspace.library_of(&payload.document)
+                                                    != to
+                                                {
+                                                    self.checkpoint();
+                                                    if let Err(err) = self
+                                                        .workspace
+                                                        .move_document(&payload.document, to)
+                                                    {
+                                                        self.notify(err, true);
+                                                    }
+                                                    self.focus_source(
+                                                        self.ui_state.library_scope.clone(),
+                                                    );
+                                                }
+                                            }
+                                            self.inline_source_name(ui, r.rect, &scope);
                                         }
                                         let (heading, heading_response) = ui.allocate_exact_size(
                                             Vec2::new(ui.available_width(), 18.0),
@@ -407,7 +593,14 @@ impl App {
                                         line_text(
                                             ui,
                                             heading.shrink2(Vec2::new(7.0, 0.0)),
-                                            self.tr("PLAYLIST", "ПЛЕЙЛИСТЫ"),
+                                            self.tr(
+                                                "PLAYLIST",
+                                                if self.ui_state.desktop_layout {
+                                                    "ПЛЕЙЛИСТ"
+                                                } else {
+                                                    "ПЛЕЙЛИСТЫ"
+                                                },
+                                            ),
                                             10.5,
                                             MUTED,
                                             true,
@@ -421,23 +614,50 @@ impl App {
                                                 ui.close();
                                             }
                                         });
+                                        ui.add_space(4.);
                                         for playlist in self.workspace.playlists.clone() {
+                                            let scope = LibraryScope::Playlist(playlist.id.clone());
+                                            let editing = self
+                                                .ui_state
+                                                .rename_source
+                                                .as_ref()
+                                                .is_some_and(|r| r.target == scope);
                                             let response = source_row(
                                                 ui,
                                                 &playlist.id,
-                                                &playlist.name,
+                                                if editing { "" } else { &playlist.name },
                                                 self.ui_state.library_scope
                                                     == LibraryScope::Playlist(playlist.id.clone()),
                                                 true,
                                             );
-                                            if response.clicked() {
-                                                self.ui_state.library_scope =
-                                                    LibraryScope::Playlist(playlist.id.clone());
-                                                self.ui_state.library_occurrence = None;
+                                            if response.clicked() && !editing {
+                                                self.focus_source(scope.clone());
                                             }
-                                            response.context_menu(|ui| {
-                                                self.library_playlist_context(ui, &playlist)
-                                            });
+                                            if response.double_clicked() {
+                                                self.rename_source(
+                                                    scope.clone(),
+                                                    playlist.name.clone(),
+                                                    false,
+                                                );
+                                            }
+                                            self.inline_source_name(ui, response.rect, &scope);
+                                            if let Some(payload) =
+                                                response.dnd_release_payload::<LibraryDrag>()
+                                            {
+                                                drop_document = Some((
+                                                    payload,
+                                                    playlist.id.clone(),
+                                                    playlist.presentation_ids.len(),
+                                                    true,
+                                                ));
+                                            }
+                                            egui::Popup::context_menu(&response)
+                                                .frame(toolbar::menu::menu_frame_for(
+                                                    self.ui_state.desktop_layout,
+                                                ))
+                                                .show(|ui| {
+                                                    self.library_playlist_context(ui, &playlist)
+                                                });
                                         }
                                     });
                             },
@@ -483,28 +703,38 @@ impl App {
                                 .map(Entry::Section),
                         );
                         if let Some(id) = playlist.presentation_ids.get(position)
-                            && let Some((index, p)) = self
-                                .workspace
-                                .presentations
-                                .iter()
-                                .enumerate()
-                                .find(|(_, p)| &p.id == id)
+                            && let Some(p) =
+                                self.workspace.presentations.iter().find(|p| &p.id == id)
                             && matches(p)
                         {
-                            entries.push(Entry::Presentation(index, Some(position)));
+                            entries.push(Entry::Presentation(p.id.clone(), Some(position)));
                         }
                     }
                 } else {
-                    for (index, presentation) in self.workspace.presentations.iter().enumerate() {
+                    for presentation in &self.workspace.presentations {
+                        if self.ui_state.desktop_layout
+                            && matches!(
+                                presentation.category.as_str(),
+                                "Props" | "CCLI" | "Mask" | "Theme"
+                            )
+                        {
+                            continue;
+                        }
                         if matches(presentation)
                             && match &scope {
                                 LibraryScope::Category(category) => {
                                     &presentation.category == category
                                 }
+                                LibraryScope::Library(id) => {
+                                    self.workspace.library_of(&presentation.id) == Some(id.as_str())
+                                }
+                                LibraryScope::All if self.ui_state.desktop_layout => {
+                                    self.workspace.library_of(&presentation.id).is_none()
+                                }
                                 _ => true,
                             }
                         {
-                            entries.push(Entry::Presentation(index, None));
+                            entries.push(Entry::Presentation(presentation.id.clone(), None));
                         }
                     }
                 }
@@ -519,12 +749,22 @@ impl App {
                         header.min + Vec2::new(7.0, 0.0),
                         header.max - Vec2::new(25.0, 0.0),
                     ),
-                    &format!("{count} {}", self.tr("ITEMS", "ЭЛЕМЕНТОВ")),
+                    &format!(
+                        "{count} {}",
+                        self.tr(
+                            "ITEMS",
+                            if self.ui_state.desktop_layout {
+                                "ЭЛЕМ."
+                            } else {
+                                "ЭЛЕМЕНТОВ"
+                            }
+                        )
+                    ),
                     10.0,
                     Color32::from_gray(215),
                     false,
                 );
-                if small_button(
+                let add_item = small_button(
                     ui,
                     egui::Rect::from_center_size(
                         header.right_center() - Vec2::new(13.0, 0.0),
@@ -533,10 +773,11 @@ impl App {
                     "presentation-plus",
                     Icon::Plus,
                     self.tr("New presentation", "Новая презентация"),
-                )
-                .clicked()
-                {
-                    self.add_presentation();
+                );
+                if self.ui_state.desktop_layout {
+                    self.detail_menu(&add_item, playlist.as_ref());
+                } else if add_item.clicked() {
+                    self.begin_presentation();
                 }
                 let selected_occurrence = playlist.as_ref().and_then(|playlist| {
                     self.ui_state
@@ -600,17 +841,65 @@ impl App {
                                         });
                                     }
                                 }
-                                Entry::Presentation(index, position) => {
-                                    let p = self.workspace.presentations[index].clone();
+                                Entry::Presentation(id, position) => {
+                                    let Some((index, p)) = self
+                                        .workspace
+                                        .presentations
+                                        .iter()
+                                        .enumerate()
+                                        .find(|(_, p)| p.id == id)
+                                    else {
+                                        continue;
+                                    };
                                     let selected = self.selected_presentation == index
                                         && (position.is_none() || position == selected_occurrence);
                                     let response =
                                         presentation_row(ui, &p.name, &p.category, selected);
-                                    if response.clicked() || response.double_clicked() {
-                                        self.selected_presentation = index;
-                                        self.selected_slide = 0;
-                                        self.selected_object = None;
-                                        self.reflow_draft = None;
+                                    if response.drag_started() {
+                                        response.dnd_set_drag_payload(LibraryDrag {
+                                            document: p.id.clone(),
+                                            source: playlist
+                                                .as_ref()
+                                                .zip(position)
+                                                .map(|(p, i)| (p.id.clone(), i)),
+                                        });
+                                    }
+                                    if let Some((list, position)) = playlist.as_ref().zip(position)
+                                        && response.dnd_hover_payload::<LibraryDrag>().is_some()
+                                    {
+                                        let after = ui.input(|i| {
+                                            i.pointer
+                                                .hover_pos()
+                                                .is_some_and(|p| p.y >= response.rect.center().y)
+                                        });
+                                        ui.painter().hline(
+                                            response.rect.x_range(),
+                                            if after {
+                                                response.rect.bottom()
+                                            } else {
+                                                response.rect.top()
+                                            },
+                                            Stroke::new(2., BLUE),
+                                        );
+                                        if let Some(payload) =
+                                            response.dnd_release_payload::<LibraryDrag>()
+                                        {
+                                            drop_document = Some((
+                                                payload,
+                                                list.id.clone(),
+                                                position + usize::from(after),
+                                                ui.input(|i| {
+                                                    i.modifiers.alt || i.modifiers.command
+                                                }),
+                                            ));
+                                        }
+                                    }
+                                    if response.clicked()
+                                        || response.double_clicked()
+                                        || response.secondary_clicked()
+                                    {
+                                        self.show_bible = false;
+                                        self.select_document(index);
                                         self.ui_state.library_occurrence = playlist
                                             .as_ref()
                                             .zip(position)
@@ -621,24 +910,31 @@ impl App {
                                     if response.double_clicked() {
                                         self.mode = Mode::Edit;
                                     }
-                                    response.context_menu(|ui| {
-                                        self.library_presentation_context(
-                                            ui,
-                                            index,
-                                            playlist.as_ref(),
-                                            position,
-                                        )
-                                    });
+                                    egui::Popup::context_menu(&response)
+                                        .frame(toolbar::menu::menu_frame_for(
+                                            self.ui_state.desktop_layout,
+                                        ))
+                                        .show(|ui| {
+                                            self.library_presentation_context(
+                                                ui,
+                                                index,
+                                                playlist.as_ref(),
+                                                position,
+                                            )
+                                        });
                                 }
                             }
                         }
-                        if count == 0 {
+                        if count == 0 && !query.is_empty() {
                             ui.add(
                                 egui::Label::new(self.tr("No presentations", "Нет презентаций"))
                                     .wrap(),
                             );
                         }
                     });
+                if let Some((payload, list, gap, copy)) = drop_document {
+                    self.drop_document(&payload, &list, gap, copy);
+                }
             });
         self.ui_state.library_width = panel.response.rect.width();
     }
@@ -652,10 +948,17 @@ impl App {
         else {
             return;
         };
-        let mut name = playlist.name.clone();
-        if ui.text_edit_singleline(&mut name).changed() {
-            self.checkpoint();
-            self.workspace.playlists[index].name = name;
+        if self.ui_state.desktop_layout {
+            self.desktop_playlist_commands(ui, playlist, index);
+            return;
+        }
+        if ui.button(self.tr("Rename", "Переименовать")).clicked() {
+            self.rename_source(
+                LibraryScope::Playlist(playlist.id.clone()),
+                playlist.name.clone(),
+                false,
+            );
+            ui.close();
         }
         if ui
             .button(self.tr(
@@ -696,6 +999,10 @@ impl App {
         playlist: Option<&Playlist>,
         position: Option<usize>,
     ) {
+        if self.ui_state.desktop_layout {
+            self.presentation_commands(ui, index, playlist, position);
+            return;
+        }
         if ui.button(self.tr("Properties…", "Свойства…")).clicked() {
             self.open_presentation_properties(index);
             ui.close();
@@ -719,6 +1026,37 @@ impl App {
         {
             self.duplicate_presentation(index);
             ui.close();
+        }
+        if !self.workspace.libraries.is_empty() {
+            let key = self.workspace.presentations[index].id.clone();
+            let mut destination = self.workspace.library_of(&key).map(str::to_owned);
+            let previous = destination.clone();
+            ui.menu_button(
+                self.tr("Move to Library", "Переместить в библиотеку"),
+                |ui| {
+                    if ui
+                        .selectable_value(&mut destination, None, "Default")
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    for l in &self.workspace.libraries {
+                        if ui
+                            .selectable_value(&mut destination, Some(l.id.clone()), &l.name)
+                            .clicked()
+                        {
+                            ui.close();
+                        }
+                    }
+                },
+            );
+            if previous != destination {
+                self.checkpoint();
+                if let Err(err) = self.workspace.move_document(&key, destination.as_deref()) {
+                    self.notify(err, true);
+                }
+                self.focus_source(self.ui_state.library_scope.clone());
+            }
         }
         ui.menu_button(self.tr("Export", "Экспорт"), |ui| {
             for (action, en, ru) in [
@@ -812,7 +1150,7 @@ impl App {
                 .button(self.tr("Delete from library", "Удалить из библиотеки"))
                 .clicked()
             {
-                self.remove_presentation(index);
+                self.request_remove_presentation(index);
                 ui.close();
             }
         }
@@ -872,6 +1210,47 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }],
         );
+    }
+    #[test]
+    fn dropping_a_repeated_document_moves_only_the_chosen_occurrence_and_is_undoable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::open(
+            &egui::Context::default(),
+            dir.path().into(),
+            0,
+            true,
+            None,
+            false,
+            false,
+        );
+        let list = &mut app.workspace.playlists[0];
+        let id = list.id.clone();
+        let first = list.presentation_ids[0].clone();
+        list.presentation_ids.push(first.clone());
+        list.sections.push(PlaylistSection {
+            id: new_id(),
+            name: "Section".into(),
+            color: [0; 4],
+            before_index: 2,
+        });
+        let before = list.clone();
+        let d = LibraryDrag {
+            document: first.clone(),
+            source: Some((id.clone(), 3)),
+        };
+        app.ui_state.library_scope = LibraryScope::Playlist(id.clone());
+        app.drop_document(&d, &id, 1, false);
+        assert_eq!(
+            &app.workspace.playlists[0].presentation_ids[..2],
+            &[first.clone(), first.clone()]
+        );
+        assert_eq!(app.workspace.playlists[0].sections[0].before_index, 2);
+        assert_eq!(app.ui_state.library_occurrence, Some((id.clone(), 1)));
+        app.undo();
+        assert_eq!(app.workspace.playlists[0], before);
+        app.drop_document(&d, &id, 4, true);
+        assert_eq!(app.workspace.playlists[0].presentation_ids.len(), 5);
+        app.workspace.validate().unwrap();
     }
     #[test]
     fn library_sections_repeat_selection_and_outline_collapse_work_in_both_languages() {

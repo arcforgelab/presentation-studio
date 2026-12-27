@@ -10,3 +10,5 @@ __pycache__/
 /ProPresenter.7z
 /ProPresenter_docs.7z
 
+
+/benchmarks/operator/target/

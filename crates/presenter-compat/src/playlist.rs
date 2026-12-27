@@ -41,6 +41,7 @@ pub struct NativePlaylistItem {
     pub media: Vec<MediaAsset>,
     pub header: bool,
     pub header_color: Option<Color>,
+    pub placeholder: bool,
     pub hidden: bool,
 }
 #[derive(Debug, Clone)]
@@ -70,7 +71,7 @@ impl ProPlaylistDocument {
         if !(1..=3).contains(&kind) || message.field(3).is_none() {
             return Err(CompatError::Malformed("not a PlaylistDocument".into()));
         }
-        let mut count = 0;
+        let mut count = PlaylistCounts::default();
         let mut warnings = vec![];
         let root = parse_node(&message.child(3)?, 0, &mut count, &mut warnings)?;
         Ok(Self {
@@ -150,7 +151,7 @@ impl ProPlaylistDocument {
         Ok(out)
     }
 }
-fn parse_item(item: &Message, warnings: &mut Vec<String>) -> Result<NativePlaylistItem> {
+pub(crate) fn parse_item(item: &Message, warnings: &mut Vec<String>) -> Result<NativePlaylistItem> {
     let presentation = if item.field(4).is_some() {
         Some(item.child(4)?)
     } else {
@@ -197,30 +198,37 @@ fn parse_item(item: &Message, warnings: &mut Vec<String>) -> Result<NativePlayli
         } else {
             None
         },
+        placeholder: item.field(8).is_some(),
         hidden: item.uint(9) != 0,
     })
 }
+#[derive(Default)]
+struct PlaylistCounts {
+    nodes: usize,
+    items: usize,
+}
+
 fn parse_node(
     node: &Message,
     depth: usize,
-    count: &mut usize,
+    count: &mut PlaylistCounts,
     warnings: &mut Vec<String>,
 ) -> Result<NativePlaylistNode> {
-    *count += 1;
-    if depth > 32 || *count > 4096 {
+    count.nodes += 1;
+    if depth > 32 || count.nodes > 4096 {
         return Err(CompatError::Malformed("playlist tree limit".into()));
     }
     let mut items = vec![];
     for field in node.child(13)?.all(1) {
-        *count += 1;
-        if *count > 4096 {
+        count.items += 1;
+        if count.items > 65_536 {
             return Err(CompatError::Malformed("playlist item limit".into()));
         }
         items.push(parse_item(&Message::parse(&field.value)?, warnings)?);
     }
     for field in node.all(8) {
-        *count += 1;
-        if *count > 4096 {
+        count.items += 1;
+        if count.items > 65_536 {
             return Err(CompatError::Malformed("playlist item limit".into()));
         }
         let cue = Message::parse(&field.value)?;
@@ -671,6 +679,24 @@ fn check_references(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[test]
+    fn thousands_of_items_in_one_list_do_not_consume_the_folder_budget() {
+        let mut items = Message::default();
+        for n in 0..4100 {
+            let mut item = Message::default();
+            item.set_child(1, &crate::uuid(&format!("item-{n}")));
+            items.push(1, 2, item.encode());
+        }
+        let mut node = Message::default();
+        node.set_child(1, &crate::uuid("root"));
+        node.set_child(13, &items);
+        let mut doc = Message::default();
+        doc.set_uint(2, 1);
+        doc.set_child(3, &node);
+        let parsed = ProPlaylistDocument::parse(&doc.encode()).unwrap();
+        assert_eq!(parsed.root().items.len(), 4100);
+    }
+
     pub(crate) fn document(media: &MediaAsset) -> Vec<u8> {
         let mut cue = Message::default();
         cue.set_child(1, &crate::uuid("cue-id"));
@@ -703,6 +729,8 @@ pub(crate) mod tests {
     #[test]
     fn header_color_uses_proto3_defaults_and_original_header_bytes_survive_export() {
         let asset = MediaAsset {
+            markers: Vec::new(),
+            presentation: Default::default(),
             id: "media".into(),
             name: "Photo".into(),
             path: "photo.png".into(),
@@ -764,6 +792,8 @@ pub(crate) mod tests {
     #[test]
     fn playlist_tree_media_and_lossless_rename() {
         let media = MediaAsset {
+            markers: Vec::new(),
+            presentation: Default::default(),
             id: "media-id".into(),
             name: "Photo".into(),
             path: r"C:\old\Media\Assets\photo.png".into(),

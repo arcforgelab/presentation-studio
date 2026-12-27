@@ -290,6 +290,8 @@ mod tests {
     use super::*;
     fn presentation() -> Presentation {
         Presentation {
+            copyright: Default::default(),
+            announcement: false,
             id: "presentation".into(),
             name: "Presentation".into(),
             category: "Song".into(),

@@ -1,11 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod brand;
 mod client;
 mod editor;
 mod features;
+mod history;
+mod media_monitor;
+mod media_surface;
+mod midi;
 mod native_playlist_editor;
+mod online;
+mod sample;
 mod stage_editor;
+mod startup;
+mod supervisor;
 #[cfg(test)]
 mod tests;
+mod thumbnails;
 mod tools;
 mod ui;
 mod ui_preferences;
@@ -33,9 +43,13 @@ fn main() -> eframe::Result {
             .map(|p| p.data_dir().to_owned())
             .unwrap_or_else(|| PathBuf::from(".local"))
     });
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("Ekkya Studio {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Presentation Studio\n  --ui-menu PATH       Open named menu for visual inspection (e.g. File/Import)\n  --workspace-file PATH Load JSON fixture in --demo only\n  --playlist NAME       Select playlist\n  --window-size WxH     Operator content size in points\n  --ui-scale NUMBER     Explicit display scale\n  --exit-after-capture  Close after saving screenshot\n  --demo                Separate offline sample workspace\n  --data-dir PATH       Local data directory\n  --port NUMBER         Loopback show-process port\n  --language ru|en      Interface language\n  --view show|edit|edit-shape|reflow|stage|themes|playlist|sources|timer|settings|screens|automation|props|masks  Initial view\n  --import PATH         Import a document or Documents workspace\n  --configuration PATH Import screens, Stage layouts and timers\n  --smoke-test          Isolated demo visual smoke test\n  --screenshot PATH     Save the operator window as PNG"
+            "Ekkya Studio\n  --version            Print the installed version\n  --compact-toolbar     Use compact controls and native decorations\n  --no-splash           Skip the startup animation\n  --ui-menu PATH       Open named menu for visual inspection (e.g. File/Import)\n  --workspace-file PATH Load JSON fixture in --demo only\n  --playlist NAME       Select playlist\n  --window-size WxH     Operator content size in points\n  --ui-scale NUMBER     Explicit display scale\n  --exit-after-capture  Close after saving screenshot\n  --demo                Separate offline sample workspace\n  --data-dir PATH       Local data directory\n  --port NUMBER         Loopback show-process port\n  --language ru|en      Interface language\n  --view show|edit|edit-shape|reflow|bible|stage|themes|playlist|sources|timer|settings|screens|automation|props|masks  Initial view\n  --import PATH         Import a document or Documents workspace\n  --configuration PATH Import screens, Stage layouts and timers\n  --smoke-test          Isolated demo visual smoke test\n  --screenshot PATH     Save the operator window as PNG"
         );
         return Ok(());
     }
@@ -50,18 +64,33 @@ fn main() -> eframe::Result {
     let screenshot = value("--screenshot").map(PathBuf::from);
     let smoke = args.iter().any(|a| a == "--smoke-test");
     let _ = std::fs::create_dir_all(&data_dir);
+    let initial_phase = startup::preview(&args).unwrap_or_else(|| {
+        if startup::use_splash(&args) {
+            startup::Phase::Splash
+        } else {
+            startup::Phase::Studio
+        }
+    });
+    let operator = initial_phase == startup::Phase::Studio;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_app_id("com.presentationstudio.Presenter")
+            .with_app_id(presenter_core::DESKTOP_ID)
             .with_icon(application_icon())
-            .with_inner_size(cli_window_size().unwrap_or([1440.0, 920.0]))
-            .with_min_inner_size([1280.0, 688.0]),
+            .with_inner_size(initial_phase.size())
+            .with_min_inner_size(if operator {
+                [1152., 650.]
+            } else {
+                [520., 380.]
+            })
+            .with_decorations(operator && cfg!(target_os = "macos"))
+            .with_resizable(true),
+        centered: true,
         renderer: eframe::Renderer::Wgpu,
-        persist_window: !demo && cli_window_size().is_none(),
+        persist_window: operator && !demo && cli_window_size().is_none(),
         ..Default::default()
     };
     eframe::run_native(
-        "Presentation Studio",
+        "Ekkya Studio",
         options,
         Box::new(move |cc| {
             Ok(Box::new(App::new(
@@ -100,11 +129,18 @@ enum Mode {
     Reflow,
 }
 pub struct App {
+    studio_account: online::account::Account,
+    updates: online::updates::Updates,
+    check_online: bool,
     workspace: Workspace,
     store: Option<presenter_store::Store>,
     storage_error: Option<String>,
     renderer: Renderer,
+    posters: thumbnails::Posters,
+    imports: ui::media::AssetQueue,
     client: client::RuntimeClient,
+    supervisor: Option<supervisor::ShowSupervisor>,
+    runtime_pid: Option<u32>,
     selected_presentation: usize,
     selected_slide: usize,
     selected_object: Option<usize>,
@@ -114,11 +150,12 @@ pub struct App {
     show_screens: bool,
     show_settings: bool,
     show_welcome: bool,
+    startup: startup::Startup,
     status: String,
     dirty: bool,
     last_save: Instant,
-    undo: Vec<Workspace>,
-    redo: Vec<Workspace>,
+    undo: Vec<history::EditStep>,
+    redo: Vec<history::EditStep>,
     native: HashMap<String, presenter_compat::ProDocument>,
     data_dir: PathBuf,
     port: u16,
@@ -129,8 +166,9 @@ pub struct App {
     smoke: bool,
     smoke_phase: u8,
     smoke_changed_at: Instant,
-    live_texture: Option<egui::TextureHandle>,
-    last_preview: Option<std::sync::Arc<image::RgbaImage>>,
+    preview_planes: [media_surface::LiveSurface; 2],
+    stage_preview_planes: [media_surface::LiveSurface; 2],
+    midi: midi::Inputs,
     message: String,
     stage_message: String,
     timer_seconds: f64,
@@ -143,6 +181,7 @@ pub struct App {
     bible_query: String,
     bible_results: Vec<presenter_bible::Verse>,
     bible_import: Option<std::sync::mpsc::Receiver<Result<presenter_bible::Translation, String>>>,
+    bible_queue: std::collections::VecDeque<PathBuf>,
     show_automation: bool,
     new_macro_name: String,
     timeline_interval: f64,
@@ -183,12 +222,16 @@ impl App {
             Ok(s) => (Some(s), None),
             Err(e) => (None, Some(format!("Cannot open storage: {e}"))),
         };
+        let mut first_open = false;
         let mut workspace = if demo {
             Workspace::demo()
         } else {
             match store.as_ref().map(|s| s.load_workspace()) {
                 Some(Ok(Some(ws))) => ws,
-                Some(Ok(None)) => Workspace::default(),
+                Some(Ok(None)) => {
+                    first_open = true;
+                    Workspace::default()
+                }
                 Some(Err(e)) => {
                     storage_error = Some(format!(
                         "Workspace could not be loaded; saving is disabled to preserve your files: {e}"
@@ -247,12 +290,28 @@ impl App {
             Some("reflow") => Mode::Reflow,
             _ => Mode::Show,
         };
-        let welcome = workspace.presentations.is_empty() && storage_error.is_none();
-        let error = if launch_runtime {
-            client::ensure_runtime(port, &data_dir).err()
-        } else {
-            None
-        };
+        let sample_demo = launch_runtime && demo && !args.iter().any(|a| a == "--workspace-file");
+        if sample_demo {
+            match sample::build(&data_dir, &workspace.language) {
+                Ok(ws) => workspace = ws,
+                Err(error) => {
+                    storage_error = Some(format!("Sample media could not be prepared: {error}"))
+                }
+            }
+        }
+        let welcome = first_open
+            && !args
+                .iter()
+                .any(|a| matches!(a.as_str(), "--import" | "--configuration"))
+            && workspace.presentations.is_empty()
+            && workspace.media.is_empty()
+            && workspace.playlists.is_empty()
+            && storage_error.is_none();
+        let mut supervisor =
+            (launch_runtime && storage_error.is_none()).then(supervisor::ShowSupervisor::default);
+        if !welcome && let Some(supervisor) = &mut supervisor {
+            supervisor.manage(port, &data_dir, false, Instant::now());
+        }
         let client =
             client::RuntimeClient::start(port, client::instance_id(&data_dir), ctx.clone());
         let native = workspace
@@ -287,13 +346,32 @@ impl App {
                 Err(error) => profile_error = Some(error.to_string()),
             }
         }
+        let initial_selection = if sample_demo && (mode == Mode::Edit || mode == Mode::Reflow) {
+            2.min(workspace.presentations.len().saturating_sub(1))
+        } else {
+            usize::from(!sample_demo && demo && workspace.presentations.len() > 1)
+        };
+        let ru = workspace.language == "ru";
+        let startup = if launch_runtime {
+            startup::Startup::new(welcome, &workspace.language, &args)
+        } else {
+            Default::default()
+        };
         let mut app = Self {
+            studio_account: online::account::Account::new(&data_dir, !demo && launch_runtime),
+            updates: Default::default(),
+            check_online: !demo && launch_runtime && screenshot.is_none(),
+            startup,
             workspace,
             store,
             storage_error,
             renderer: Renderer::default(),
+            imports: Default::default(),
+            posters: Default::default(),
             client,
-            selected_presentation: if demo { 1 } else { 0 },
+            supervisor,
+            runtime_pid: None,
+            selected_presentation: initial_selection,
             selected_slide: 0,
             selected_object: if mode == Mode::Edit { Some(0) } else { None },
             mode,
@@ -301,8 +379,8 @@ impl App {
             media_search: String::new(),
             show_screens: false,
             show_settings: false,
-            show_welcome: welcome,
-            status: profile_error.or(error).unwrap_or_default(),
+            show_welcome: false,
+            status: profile_error.unwrap_or_default(),
             dirty: false,
             last_save: Instant::now(),
             undo: vec![],
@@ -317,12 +395,18 @@ impl App {
             smoke,
             smoke_phase: 0,
             smoke_changed_at: Instant::now(),
-            live_texture: None,
-            last_preview: None,
+            preview_planes: Default::default(),
+            stage_preview_planes: Default::default(),
             message: String::new(),
+            midi: Default::default(),
             stage_message: String::new(),
             timer_seconds: 300.0,
-            timer_name: "Countdown".into(),
+            timer_name: if ru {
+                "Обратный отсчёт"
+            } else {
+                "Countdown"
+            }
+            .into(),
             reflow_draft: None,
             workspace_synced: false,
             show_bible: false,
@@ -331,6 +415,7 @@ impl App {
             bible_query: String::new(),
             bible_results: vec![],
             bible_import: None,
+            bible_queue: Default::default(),
             show_automation: false,
             new_macro_name: String::new(),
             timeline_interval: 5.0,
@@ -354,7 +439,53 @@ impl App {
                 .and_then(|i| args.get(i + 1))
                 .is_some_and(|v| v == "stage"),
         };
+        let desktop = launch_runtime
+            && !args.iter().any(|a| a == "--compact-toolbar")
+            && !args.iter().any(|a| a == "--workspace-file");
+        if desktop {
+            app.ui_state.desktop_layout = true;
+            app.ui_state.menu_pinned = true;
+            app.ui_state.library_width = 190.;
+            app.ui_state.thumbnail_width = 320.;
+            app.ui_state.right_width = 374.;
+            app.ui_state.media_height = 234.;
+            app.ui_state.outline_fraction = 0.36;
+            if !demo {
+                app.media_ui.activate_default_playlist(&app.workspace);
+            }
+        }
         app.load_ui_preferences();
+        if desktop {
+            app.ui_state.menu_pinned = true;
+        }
+        if launch_runtime
+            && !desktop
+            && !cfg!(target_os = "macos")
+            && app.startup.phase == startup::Phase::Studio
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+        }
+        if demo && args.iter().any(|a| a == "--empty-workspace") {
+            app.workspace = startup::blank(
+                if ru {
+                    "Рабочая область"
+                } else {
+                    "Workspace"
+                },
+                &app.workspace.language,
+            );
+            app.media_ui.activate_default_playlist(&app.workspace);
+            app.selected_presentation = 0;
+        }
+        app.refresh_workspace_fonts();
+        if sample_demo
+            && !args.iter().any(|a| a == "--empty-workspace")
+            && let Some(playlist) = app.workspace.playlists.first()
+        {
+            app.ui_state.library_scope = ui::LibraryScope::Playlist(playlist.id.clone());
+            app.ui_state.library_occurrence = Some((playlist.id.clone(), initial_selection));
+            app.media_ui.source = ui::media::MediaSource::All;
+        }
         if let Some(name) = args
             .iter()
             .position(|arg| arg == "--playlist")
@@ -392,13 +523,17 @@ impl App {
         }
         if initial_view == Some("timer") {
             app.ui_state.show_control = ui::ShowControl::Timers;
-            app.features.timer_editor = Some(ShowTimer {
-                id: "operator-countdown".into(),
-                name: app.tr("Countdown", "Обратный отсчёт").into(),
-                duration_seconds: 300.,
-                remaining_seconds: 300.,
-                running: false,
-            });
+            if !app.ui_state.desktop_layout {
+                app.features.timer_editor = Some(ShowTimer {
+                    timing: Default::default(),
+                    local_minute: None,
+                    id: "operator-countdown".into(),
+                    name: app.tr("Countdown", "Обратный отсчёт").into(),
+                    duration_seconds: 300.,
+                    remaining_seconds: 300.,
+                    running: false,
+                });
+            }
         }
         if initial_view == Some("patterns") {
             app.open_test_patterns();
@@ -409,8 +544,57 @@ impl App {
         if initial_view == Some("arrangements") {
             app.show_arrangements = true;
         }
+        if demo {
+            match initial_view {
+                Some("new-presentation") => app.begin_presentation(),
+                Some("new-library") => app.library_create_library(),
+                Some("timers") => app.ui_state.show_control = ui::ShowControl::Timers,
+                Some("messages") => app.ui_state.show_control = ui::ShowControl::Messages,
+                Some("overlays") => app.ui_state.show_control = ui::ShowControl::Props,
+                Some("macros") => app.ui_state.show_control = ui::ShowControl::Macros,
+                Some("stage-panel") => app.ui_state.show_control = ui::ShowControl::Stage,
+                Some("table") => app.ui_state.grid_mode = ui::GridMode::Table,
+                Some("easy") => app.ui_state.grid_mode = ui::GridMode::Easy,
+                Some("calendar") => app.ui_state.views.calendar = true,
+                Some("training") => app.ui_state.views.help = Some(7),
+                Some("print") => app.ui_state.views.print.open = true,
+                Some("guide") => app.ui_state.views.help = Some(1),
+                Some("feedback") => app.ui_state.views.help = Some(4),
+                Some("status") => app.ui_state.views.help = Some(2),
+                Some("timecode") => app.ui_state.views.timecode = true,
+                Some("actions") => app.ui_state.views.actions = true,
+                Some("planning") => app.ui_state.views.planning = true,
+                Some("mask-editor") => {
+                    app.create_document_kind("Mask", if ru { "Маска" } else { "Mask" })
+                }
+                Some("capture" | "capture-rtmp" | "capture-resi" | "capture-preset") => {
+                    app.ui_state.capture.open = true;
+                    app.ui_state.capture.naming = initial_view == Some("capture-preset");
+                    if initial_view == Some("capture-rtmp") {
+                        app.ui_state.capture.draft.target =
+                            presenter_media::capture::Destination::Rtmp;
+                        app.ui_state.capture.draft.kbps = 2500;
+                    }
+                    if initial_view == Some("capture-resi") {
+                        app.ui_state.capture.draft.target =
+                            presenter_media::capture::Destination::Resi;
+                    }
+                }
+                Some("bible") => app.show_bible = true,
+                Some("quick-text") => app.ui_state.text_tools_open = true,
+                Some("copyright") => app.open_studio_overlay("CCLI"),
+                Some("new-playlist") => app.library_create_playlist(),
+                Some("clear-groups") => {
+                    ctx.data_mut(|d| {
+                        d.insert_temp(egui::Id::new("clear-group-menu-settings"), true)
+                    });
+                }
+                _ => {}
+            }
+        }
         if initial_view == Some("search") {
             app.ui_state.search_open = true;
+            app.ui_state.search_focus = true;
         }
         if initial_view == Some("looks") {
             app.ui_state.looks_open = true;
@@ -418,8 +602,25 @@ impl App {
         if initial_view == Some("keymap") {
             app.open_keyboard_mapping_editor(ctx);
         }
+        if let Some(page) = initial_view.and_then(|v| v.strip_prefix("settings-"))
+            && let Some(page) = ui::settings::SettingsPage::ALL
+                .into_iter()
+                .find(|p| p.label(false).eq_ignore_ascii_case(page))
+        {
+            app.ui_state.settings.page = page;
+            app.show_settings = true;
+        }
+        if initial_view == Some("update") {
+            app.ui_state.check_update = true;
+        }
+        if initial_view == Some("about") {
+            app.ui_state.about_open = true;
+        }
         if initial_view == Some("settings") {
             app.show_settings = true;
+        }
+        if demo && let Some(view) = initial_view.and_then(|v| v.strip_prefix("screens-")) {
+            app.inspect_display_tab(view);
         }
         if initial_view == Some("screens") {
             app.show_screens = true;
@@ -488,14 +689,6 @@ impl App {
         self.selected()
             .and_then(|p| p.slides.get(self.selected_slide))
     }
-    fn checkpoint(&mut self) {
-        self.undo.push(self.workspace.clone());
-        if self.undo.len() > 80 {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
-        self.dirty = true;
-    }
     fn mark_changed(&mut self) {
         self.dirty = true;
     }
@@ -503,6 +696,7 @@ impl App {
         self.storage_error.is_none() && connected && !self.workspace_synced
     }
     fn save(&mut self) {
+        self.last_save = Instant::now();
         if let Some(error) = &self.storage_error {
             self.status = error.clone();
             return;
@@ -516,12 +710,29 @@ impl App {
             Ok(()) => {
                 self.dirty = false;
                 self.last_save = Instant::now();
-                self.status = self
-                    .tr("Workspace saved", "Рабочее пространство сохранено")
-                    .into();
+                self.ui_state.activity.save_error = None;
                 self.client.workspace(&self.workspace);
+                if let Some(warning) = self
+                    .store
+                    .as_ref()
+                    .and_then(|store| store.snapshot_warning())
+                {
+                    self.notify(
+                        format!(
+                            "{} {warning}",
+                            self.tr(
+                                "Library saved, but the recovery copy could not be updated.",
+                                "Библиотека сохранена. Не удалось обновить резервную копию."
+                            )
+                        ),
+                        true,
+                    );
+                }
             }
-            Err(e) => self.status = e,
+            Err(e) => {
+                self.ui_state.activity.save_error = Some(e.clone());
+                self.notify(e, true);
+            }
         }
     }
     fn take(&mut self, index: usize) {
@@ -530,23 +741,40 @@ impl App {
             self.take_order_position(position);
         } else if let Some(p) = self.selected()
             && let Some(slide) = p.slides.get(index)
+            && !slide.behavior.disabled
         {
-            self.client.command(Command::Take {
-                presentation_name: p.name.clone(),
-                slide: slide.clone(),
-                next: None,
-            });
+            self.client.command(p.cue(slide, None));
+            self.ui_state.advance = None;
             self.selected_slide = index;
             self.features.playback_selection = None;
         }
     }
     fn next(&mut self, delta: isize) {
+        let live = self.client.snapshot().state;
+        if let Some(s) = &live.current
+            && self.slide().is_some_and(|q| q.id == s.id)
+            && (delta > 0 && live.builds.step < s.step_count() || delta < 0 && live.builds.step > 0)
+        {
+            self.client.command(Command::StepBuild {
+                backwards: delta < 0,
+            });
+            return;
+        }
         let order = self.play_order();
         if order.is_empty() {
             return;
         }
         if !order.contains(&self.selected_slide) {
-            self.take_order_position(if delta < 0 { order.len() - 1 } else { 0 });
+            if let Some(p) = self.selected() {
+                let enabled = |i: &usize| !p.slides[*i].behavior.disabled;
+                if let Some(pos) = if delta < 0 {
+                    order.iter().rposition(enabled)
+                } else {
+                    order.iter().position(enabled)
+                } {
+                    self.take_order_position(pos);
+                }
+            }
             return;
         }
         let position = self
@@ -564,60 +792,175 @@ impl App {
                     .position(|index| *index == self.selected_slide)
                     .unwrap_or(0)
             });
-        self.take_order_position(
-            (position as isize + delta).clamp(0, order.len() as isize - 1) as usize,
-        );
+        if let Some(p) = self.selected() {
+            let target = if delta < 0 {
+                (0..position)
+                    .rev()
+                    .find(|&i| !p.slides[order[i]].behavior.disabled)
+            } else {
+                (position + 1..order.len()).find(|&i| !p.slides[order[i]].behavior.disabled)
+            };
+            if let Some(pos) = target {
+                self.take_order_position(pos);
+            }
+        }
+    }
+    fn add_sample_content(&mut self) {
+        let mut sample = match sample::build(&self.data_dir, &self.workspace.language) {
+            Ok(sample) => sample,
+            Err(error) => {
+                self.notify(
+                    format!(
+                        "{} {error}",
+                        self.tr("Could not add the sample.", "Не удалось добавить пример.")
+                    ),
+                    true,
+                );
+                return;
+            }
+        };
+        let Some(list) = sample.playlists.pop() else {
+            return;
+        };
+        let first = self.workspace.presentations.len();
+        self.checkpoint();
+        self.workspace.media.extend(sample.media);
+        self.workspace
+            .media_collections
+            .extend(sample.media_collections);
+        self.media_ui.source = ui::media::MediaSource::All;
+        self.media_ui.selected_collection = None;
+        self.media_search.clear();
+        self.workspace.presentations.extend(sample.presentations);
+        let playlist_id = list.id.clone();
+        self.workspace.playlists.push(list);
+        self.select_document(first);
+        self.search.clear();
+        self.ui_state.library_scope = ui::LibraryScope::Playlist(playlist_id.clone());
+        self.ui_state.library_occurrence = Some((playlist_id, 0));
+        self.ui_state.grid_scroll_target = self.ui_state.library_occurrence.clone();
+        self.mode = Mode::Show;
     }
     fn add_presentation(&mut self) {
+        let category = match &self.ui_state.library_scope {
+            ui::LibraryScope::Category(category) => category.clone(),
+            _ => "Presentation".into(),
+        };
         self.checkpoint();
         self.workspace.presentations.push(Presentation {
+            copyright: Default::default(),
+            announcement: false,
             id: new_id(),
             name: self.tr("New presentation", "Новая презентация").into(),
-            category: "Presentation".into(),
-            slides: vec![Slide::text("Slide 1", "", "")],
+            category,
+            slides: vec![Self::empty_slide(
+                self.tr("Slide 1", "Слайд 1"),
+                1920.,
+                1080.,
+                if self.ui_state.desktop_layout { 0 } else { 350 },
+            )],
             arrangements: vec![],
             selected_arrangement: None,
             source_path: None,
         });
-        self.selected_presentation = self.workspace.presentations.len() - 1;
-        self.selected_slide = 0;
+        self.reveal_added_presentation(self.workspace.presentations.len() - 1, true);
     }
+
+    fn reveal_added_presentation(&mut self, index: usize, add_to_playlist: bool) {
+        let Some(p) = self.workspace.presentations.get(index) else {
+            return;
+        };
+        let id = p.id.clone();
+        let category = p.category.clone();
+        self.search.clear();
+        self.select_document(index);
+        self.ui_state.collapsed_presentations.remove(&id);
+        self.ui_state.grid_scroll_target = None;
+        self.show_welcome = false;
+        match &self.ui_state.library_scope {
+            ui::LibraryScope::Playlist(playlist) if add_to_playlist => {
+                if let Some(list) = self
+                    .workspace
+                    .playlists
+                    .iter_mut()
+                    .find(|p| &p.id == playlist)
+                {
+                    let position = list.presentation_ids.len();
+                    list.insert_presentation(position, id);
+                    self.ui_state.library_occurrence = Some((list.id.clone(), position));
+                    self.ui_state.grid_scroll_target = self.ui_state.library_occurrence.clone();
+                    return;
+                }
+            }
+            ui::LibraryScope::Category(active) if active == &category => return,
+            ui::LibraryScope::Library(active)
+                if add_to_playlist && self.workspace.move_document(&id, Some(active)).is_ok() =>
+            {
+                return;
+            }
+            _ => {}
+        }
+        self.ui_state.library_scope = self
+            .workspace
+            .library_of(&id)
+            .map_or(ui::LibraryScope::All, |lib| {
+                ui::LibraryScope::Library(lib.to_owned())
+            });
+    }
+    fn empty_slide(name: &str, width: f32, height: f32, transition_ms: u32) -> Slide {
+        let mut slide = Slide::text(name, "", "");
+        for object in &mut slide.objects {
+            object.rect = presenter_core::Rect {
+                x: width / 8.,
+                y: height / 8.,
+                width: width * 0.75,
+                height: height * 0.75,
+            };
+            if let ObjectContent::Text { text } = &mut object.content {
+                text.font_family = "Arial".into();
+                text.font_size = 50.;
+                text.line_height = 1.;
+                text.color = [255; 4];
+            }
+        }
+        slide.width = width;
+        slide.height = height;
+        slide.transition_ms = transition_ms;
+        slide
+    }
+
     fn add_slide(&mut self) {
+        if self.selected().is_none() {
+            self.add_presentation();
+            return;
+        }
         self.checkpoint();
+        self.ui_state.slide_selection.clear();
         let name = self.tr("New slide", "Новый слайд").to_owned();
         if let Some(p) = self
             .workspace
             .presentations
             .get_mut(self.selected_presentation)
         {
-            p.slides.insert(
-                (self.selected_slide + 1).min(p.slides.len()),
-                Slide::text(&name, "", ""),
-            );
+            let slide = match p.slides.get(self.selected_slide) {
+                Some(old) => Self::empty_slide(
+                    &name,
+                    old.width,
+                    old.height,
+                    if self.ui_state.desktop_layout {
+                        old.transition_ms
+                    } else {
+                        350
+                    },
+                ),
+                None => Self::empty_slide(&name, 1920., 1080., 0),
+            };
+            p.slides
+                .insert((self.selected_slide + 1).min(p.slides.len()), slide);
             self.selected_slide = (self.selected_slide + 1).min(p.slides.len() - 1);
-        }
-    }
-    fn undo(&mut self) {
-        if let Some(previous) = self.undo.pop() {
-            self.redo
-                .push(std::mem::replace(&mut self.workspace, previous));
-            self.selected_presentation = self
-                .selected_presentation
-                .min(self.workspace.presentations.len().saturating_sub(1));
-            self.selected_slide = 0;
+            self.selected_object = None;
+            self.features.playback_selection = None;
             self.reflow_draft = None;
-            self.dirty = true;
-        }
-    }
-    fn redo(&mut self) {
-        if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.workspace, next));
-            self.selected_presentation = self
-                .selected_presentation
-                .min(self.workspace.presentations.len().saturating_sub(1));
-            self.selected_slide = 0;
-            self.reflow_draft = None;
-            self.dirty = true;
         }
     }
     fn import(&mut self) {
@@ -630,17 +973,41 @@ impl App {
                     "proPlaylist",
                     "proTheme",
                     "pptx",
+                    "txt",
                     "presenter",
+                    "rvbible",
                 ],
             )
             .pick_file()
         {
-            self.import_path(path);
+            self.begin_file_import(path);
         }
     }
     fn import_path(&mut self, path: PathBuf) {
+        self.import_path_to(path, None);
+    }
+    fn import_path_to(&mut self, path: PathBuf, destination: Option<&ui::import::Destination>) {
         if let Some(error) = &self.storage_error {
             self.status = error.clone();
+            return;
+        }
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("rvbible"))
+        {
+            self.queue_translations([path]);
+            return;
+        }
+        if path
+            .extension()
+            .and_then(|v| v.to_str())
+            .is_some_and(|v| v.eq_ignore_ascii_case("txt"))
+        {
+            self.import_text_path(&path);
+            return;
+        }
+        if ui::media::media_kind(&path).is_some() {
+            self.import_media_paths(vec![path]);
             return;
         }
         if path
@@ -661,6 +1028,15 @@ impl App {
         }
         match presenter_compat::import_path_with_assets(&path, &self.data_dir.join("assets")) {
             Ok(mut report) => {
+                if let Some(dest) = destination
+                    && let Err(error) = self.prepare_interactive_import(&mut report, dest)
+                {
+                    self.status = format!(
+                        "{} {error}",
+                        self.tr("Import stopped.", "Импорт остановлен.")
+                    );
+                    return;
+                }
                 let native_ids: std::collections::HashSet<_> = report
                     .native_documents
                     .iter()
@@ -697,13 +1073,27 @@ impl App {
                     ).into();
                     return;
                 }
+                for p in &mut report.presentations {
+                    if p.source_path.is_none() && native_ids.contains(&p.id) {
+                        p.source_path = Some(format!("{}#{}", path.display(), p.id));
+                    }
+                }
                 let mut candidate = self.workspace.clone();
-                candidate.presentations.extend(report.presentations.clone());
-                candidate.playlists.extend(report.playlists.clone());
-                candidate.media.extend(report.media.clone());
-                candidate
-                    .media_collections
-                    .extend(report.media_collections.clone());
+                let n = report.presentations.len();
+                candidate.presentations.extend(report.presentations);
+                candidate.playlists.extend(report.playlists);
+                candidate.media.extend(report.media);
+                candidate.media_collections.extend(report.media_collections);
+                if let Some(dest) = destination
+                    && let Err(error) =
+                        dest.place(&mut candidate, self.workspace.presentations.len())
+                {
+                    self.status = format!(
+                        "{} {error}",
+                        self.tr("Import stopped.", "Импорт остановлен.")
+                    );
+                    return;
+                }
                 if let Err(error) = candidate.validate() {
                     self.status = format!(
                         "{}: {error}",
@@ -713,11 +1103,6 @@ impl App {
                         )
                     );
                     return;
-                }
-                for p in &mut report.presentations {
-                    if p.source_path.is_none() && native_ids.contains(&p.id) {
-                        p.source_path = Some(format!("{}#{}", path.display(), p.id));
-                    }
                 }
                 let mut additional_sources = Vec::new();
                 let persisted = self
@@ -779,21 +1164,14 @@ impl App {
                     return;
                 }
                 self.checkpoint();
-                let n = report.presentations.len();
-                if n > 0 {
-                    self.selected_presentation = self.workspace.presentations.len();
-                    self.selected_slide = 0;
-                }
                 // Publish imported documents only after every required source has been persisted.
                 for doc in report.native_documents {
                     self.native.insert(doc.presentation().id, doc);
                 }
-                self.workspace.presentations.extend(report.presentations);
-                self.workspace.playlists.extend(report.playlists);
-                self.workspace.media.extend(report.media);
-                self.workspace
-                    .media_collections
-                    .extend(report.media_collections);
+                self.workspace = candidate;
+                if n > 0 {
+                    self.reveal_added_presentation(self.workspace.presentations.len() - n, false);
+                }
                 for source in additional_sources {
                     if !self
                         .workspace
@@ -828,7 +1206,10 @@ impl App {
                         "pro"
                     }
                 ))
-                .add_filter("ProPresenter", &["pro", "proTheme"])
+                .add_filter(
+                    self.tr("Presentation or theme", "Презентация или тема"),
+                    &["pro", "proTheme"],
+                )
                 .save_file()
         {
             let result = self.native_bytes(&p).and_then(|bytes| {
@@ -843,7 +1224,7 @@ impl App {
     fn save_bundle(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name(format!("{}.presenter", self.workspace.name))
-            .add_filter("Presentation Studio", &["presenter"])
+            .add_filter("Ekkya Studio", &["presenter"])
             .save_file()
         {
             match self
@@ -856,6 +1237,15 @@ impl App {
                 }) {
                 Ok(()) => self.status = format!("Saved portable workspace: {}", path.display()),
                 Err(e) => self.status = e,
+            }
+        }
+    }
+    fn refresh_workspace_fonts(&mut self) {
+        match presenter_store::Store::read_fonts(&self.data_dir, &self.workspace) {
+            Ok(fonts) => self.renderer.set_workspace_fonts(fonts),
+            Err(error) => {
+                self.renderer.set_workspace_fonts(Default::default());
+                self.notify(error.to_string(), true);
             }
         }
     }
@@ -872,11 +1262,18 @@ impl App {
         match result {
             Ok(workspace) => {
                 self.checkpoint();
+                self.imports.cancel_all();
                 self.workspace = workspace;
-                self.selected_presentation = 0;
-                self.selected_slide = 0;
-                self.selected_object = None;
-                self.reflow_draft = None;
+                self.refresh_workspace_fonts();
+                self.select_document(0);
+                self.ui_state.library_scope = ui::LibraryScope::All;
+                self.ui_state.grid_scroll_target = None;
+                self.ui_state.collapsed_presentations.clear();
+                self.search.clear();
+                self.media_search.clear();
+                self.media_ui = Default::default();
+                self.native.clear();
+                self.show_welcome = false;
                 self.features.profile = None;
                 self.features.pending_outputs.clear();
                 self.features
@@ -898,14 +1295,14 @@ impl App {
     }
     fn native_bytes(&self, p: &Presentation) -> Result<Vec<u8>, String> {
         if let Some(native) = self.native.get(&p.id) {
-            return native.export(p).map_err(|e| e.to_string());
+            return native.export_edited(p).map_err(|e| e.to_string());
         }
         if let Some(store) = &self.store
             && let Some(bytes) = store.load_native(&p.id).map_err(|e| e.to_string())?
         {
             return presenter_compat::ProDocument::parse(&bytes)
                 .map_err(|e| e.to_string())?
-                .export(p)
+                .export_edited(p)
                 .map_err(|e| e.to_string());
         }
         if p.source_path.is_some() {
@@ -918,53 +1315,17 @@ impl App {
         }
     }
     fn add_media(&mut self) {
-        if let Some(error) = &self.storage_error {
-            self.status = error.clone();
-            return;
-        }
-        if let Some(paths) = rfd::FileDialog::new()
-            .add_filter(
-                "Media",
-                &[
-                    "mp4", "mov", "mkv", "webm", "mp3", "wav", "flac", "png", "jpg", "jpeg",
-                    "webp", "gif",
-                ],
-            )
-            .pick_files()
-        {
-            self.checkpoint();
-            for p in paths {
-                let extension = p
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                let kind = match extension.as_str() {
-                    "png" | "jpg" | "jpeg" | "webp" | "gif" => MediaKind::Image,
-                    "mp3" | "wav" | "flac" => MediaKind::Audio,
-                    _ => MediaKind::Video,
-                };
-                let path = match self.manage_asset(&p) {
-                    Ok(path) => path,
-                    Err(error) => {
-                        self.status = error;
-                        continue;
-                    }
-                };
-                self.workspace.media.push(MediaAsset {
-                    id: new_id(),
-                    name: p.file_name().unwrap_or_default().to_string_lossy().into(),
-                    path: path.to_string_lossy().into(),
-                    kind,
-                    looping: true,
-                    muted: true,
-                });
-            }
-        }
+        self.open_local_media_dialog();
     }
     fn manage_asset(&self, path: &std::path::Path) -> Result<PathBuf, String> {
         if let Some(error) = &self.storage_error {
             return Err(error.clone());
+        }
+        if !self.workspace.settings.manage_assets {
+            if !path.is_file() {
+                return Err("Missing media file".into());
+            }
+            return path.canonicalize().map_err(|e| e.to_string());
         }
         self.store
             .as_ref()
@@ -1021,13 +1382,25 @@ impl App {
             return;
         }
         self.reconcile_output_switches(&connection.state);
-        self.checkpoint();
-        if let Some(o) = self.workspace.outputs.iter_mut().find(|o| o.role == role) {
-            o.enabled = !o.enabled;
+        if !self.workspace.outputs.iter().any(|o| o.role == role) {
+            self.open_screen_configuration();
+            return;
+        }
+        let enabled = !self
+            .workspace
+            .outputs
+            .iter()
+            .any(|o| o.role == role && o.enabled);
+        self.mark_changed();
+        for o in self.workspace.outputs.iter_mut().filter(|o| o.role == role) {
+            o.enabled = enabled && !o.routing.disabled;
             self.features
                 .pending_outputs
                 .insert(o.id.clone(), o.enabled);
-            if o.enabled && matches!(o.target, OutputTarget::Placeholder) {
+            if o.enabled
+                && o.routing.device_name.is_empty()
+                && matches!(o.target, OutputTarget::Placeholder)
+            {
                 o.target = OutputTarget::System {
                     monitor: None,
                     fullscreen: false,
@@ -1038,13 +1411,66 @@ impl App {
             outputs: self.workspace.outputs.clone(),
         });
     }
-    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        self.handle_application_shortcuts(ctx);
+    fn retry_show(&mut self) {
+        if self.storage_error.is_none()
+            && let Some(supervisor) = &mut self.supervisor
+        {
+            supervisor.retry();
+            self.client.retry_connection();
+        }
     }
 }
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        // egui drops focus at the start of the Escape frame. Preserve who
+        // owned the press so leaving a field cannot also clear a live slide.
+        for event in &input.events {
+            if let egui::Event::Key {
+                key: egui::Key::Escape,
+                pressed,
+                repeat: false,
+                ..
+            } = event
+            {
+                if !pressed {
+                    self.ui_state.escape_held = false;
+                } else if !self.ui_state.escape_held {
+                    self.ui_state.escape_held = true;
+                    self.ui_state.escape_from_field = ctx.egui_wants_keyboard_input();
+                }
+            }
+            if matches!(event, egui::Event::WindowFocused(false)) {
+                self.ui_state.escape_held = false;
+            }
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if ctx.input(|i| i.viewport().close_requested()) && self.dirty && !self.discard_close {
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if !closing
+            && self.startup.phase == startup::Phase::Studio
+            && let Some(supervisor) = &mut self.supervisor
+        {
+            supervisor.manage(
+                self.port,
+                &self.data_dir,
+                self.client.connected(),
+                Instant::now(),
+            );
+        }
+        if closing && self.imports.busy() {
+            self.imports.cancel_all();
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.notify(
+                self.tr(
+                    "Pending imports cancelled. Close again to exit.",
+                    "Импорт отменён. Закройте окно ещё раз для выхода.",
+                )
+                .into(),
+                false,
+            );
+        }
+        if closing && self.dirty && !self.discard_close {
             self.save();
             if self.dirty {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1060,7 +1486,22 @@ impl eframe::App for App {
     }
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
+        if self.ui_state.reset_panels {
+            self.ui_state.reset_panels = false;
+            ctx.data_mut(|data| {
+                for id in ["library_sidebar", "output_preview", "media_bin"] {
+                    data.remove::<egui::containers::panel::PanelState>(egui::Id::new(id));
+                }
+            });
+        }
         self.frames += 1;
+        self.studio_account.tick();
+        if self.startup_frame(root) {
+            if self.screenshot.is_some() {
+                self.capture_operator(&ctx, true);
+            }
+            return;
+        }
         if self.frames == 1
             && let Some(size) = cli_window_size()
         {
@@ -1071,8 +1512,12 @@ impl eframe::App for App {
         if self.last_ui_preferences_save.elapsed() > Duration::from_secs(2) {
             self.save_ui_preferences();
         }
-        self.handle_shortcuts(&ctx);
         let connection = self.client.snapshot();
+        if connection.pid != self.runtime_pid || !connection.connected {
+            self.features.pending_outputs.clear();
+            self.workspace_synced = false;
+            self.runtime_pid = connection.pid;
+        }
         if connection.connected && !self.show_screens {
             self.reconcile_output_switches(&connection.state);
         }
@@ -1082,30 +1527,57 @@ impl eframe::App for App {
                 self.status = error;
             }
         }
+        self.midi_tick(&ctx);
         if self.should_sync_workspace(connection.connected) {
             self.client.workspace(&self.workspace);
             // A new show has no output configuration yet. Initialize it once;
             // a recovered show keeps its independently confirmed live outputs.
             if connection.state.revision == 0 && connection.state.outputs.is_empty() {
-                self.client.command(Command::SetOutputs {
-                    outputs: self.workspace.outputs.clone(),
-                });
+                let mut outputs = self.workspace.outputs.clone();
+                if self.workspace.settings.auto_screens {
+                    for output in &mut outputs {
+                        if !output.routing.disabled
+                            && matches!(output.target, OutputTarget::System { .. })
+                        {
+                            output.enabled = true;
+                        }
+                    }
+                }
+                self.client.command(Command::SetOutputs { outputs });
+                if self.workspace.settings.starter_timers && connection.state.timers.is_empty() {
+                    for timer in ui::timer_editor::starter_timers() {
+                        self.client.command(Command::SetTimer { timer });
+                    }
+                }
+                if !self.workspace.stage_layouts.is_empty() {
+                    self.client.command(Command::SetStageLayouts {
+                        layouts: self.workspace.stage_layouts.clone(),
+                        assignments: self.workspace.stage_assignments.clone(),
+                    });
+                }
             }
             self.workspace_synced = true;
         } else if !connection.connected || self.storage_error.is_some() {
             self.workspace_synced = false;
         }
-        if let Some(result) = self.bible_import.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.bible_import = None;
-            self.bible_results.clear();
-            match result {
-                Ok(translation) => {
-                    self.bible_translation = translation.id;
-                    self.status = format!("{}: {}", translation.name, translation.verse_count);
-                }
-                Err(error) => self.status = error,
-            }
+        if let Some(version) = self.updates.tick(
+            self.ui_state.check_update,
+            self.check_online
+                && self.workspace.settings.notify_updates
+                && self.started.elapsed() > Duration::from_secs(5),
+            self.workspace.settings.beta_updates,
+        ) {
+            self.notify(
+                format!(
+                    "{} {version} · {}",
+                    self.tr("Update available", "Доступно обновление"),
+                    self.tr("Settings → Updates", "Настройки → Обновления")
+                ),
+                false,
+            );
         }
+        self.poll_translation_import(&ctx);
+        self.poll_media_queue(&ctx);
         let dropped = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -1115,23 +1587,41 @@ impl eframe::App for App {
         });
         if !self.handle_bin_file_drop(&ctx) {
             for path in dropped {
-                self.import_path(path);
+                self.begin_file_import(path);
             }
         }
+        self.media_ui.media_focus(&ctx);
+        self.media_ui.reset_drop_regions();
+        self.poll_slide_advance(&ctx);
         self.top(root);
-        if self.mode != Mode::Edit {
+        let stage_editor = self.ui_state.desktop_layout
+            && self.show_stage_editor
+            && !self.features.profile_pending;
+        if self.mode != Mode::Edit && !stage_editor {
             self.preview_panel(root);
-            self.bottom(root);
-            self.sidebar(root);
+            if !self.show_bible || !self.ui_state.bible_view.quick_view() {
+                self.bottom(root);
+                self.sidebar(root);
+            }
         }
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(30, 30, 30))
-                    .inner_margin(if self.mode == Mode::Show { 0 } else { 8 }),
+                    .inner_margin(
+                        if self.mode == Mode::Show || stage_editor || self.ui_state.desktop_layout {
+                            0
+                        } else {
+                            8
+                        },
+                    ),
             )
             .show(root, |ui| {
-                if self.mode == Mode::Show {
+                if stage_editor {
+                    self.desktop_stage_editor(ui);
+                } else if self.show_bible {
+                    self.bible_workspace(ui);
+                } else if self.mode == Mode::Show {
                     self.slide_grid(ui);
                 } else if self.mode == Mode::Edit {
                     self.editor(ui);
@@ -1140,9 +1630,9 @@ impl eframe::App for App {
                 }
             });
         self.dialogs(&ctx);
-        self.bible_dialog(&ctx);
         self.automation_dialog(&ctx);
         self.feature_dialogs(&ctx);
+        self.show_activity(&ctx);
         if self.dirty
             && self.last_save.elapsed() > Duration::from_secs(self.ui_state.autosave_seconds)
         {
@@ -1169,9 +1659,24 @@ impl eframe::App for App {
             self.smoke_phase = 2;
             self.smoke_changed_at = Instant::now();
         }
+        self.capture_operator(&ctx, false);
+        let smoke_complete = self.smoke_phase == 2
+            && self.smoke_changed_at.elapsed() > Duration::from_secs(3)
+            && self.screenshot.as_ref().is_none_or(|path| path.is_file());
+        if self.smoke && (smoke_complete || self.started.elapsed() > Duration::from_secs(60)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        ctx.request_repaint_after(Duration::from_millis(100));
+    }
+}
+impl App {
+    fn capture_operator(&mut self, ctx: &egui::Context, startup: bool) {
         if !self.screenshot_requested
             && self.screenshot.is_some()
-            && ((!self.smoke && self.frames > 60)
+            && (startup
+                || !self.posters.loading()
+                || self.started.elapsed() > Duration::from_secs(7))
+            && ((!self.smoke && self.frames > if startup { 5 } else { 45 })
                 || (self.smoke
                     && self.smoke_phase == 2
                     && self.smoke_changed_at.elapsed() > Duration::from_millis(500)))
@@ -1199,12 +1704,8 @@ impl eframe::App for App {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        let smoke_complete = self.smoke_phase == 2
-            && self.smoke_changed_at.elapsed() > Duration::from_secs(3)
-            && self.screenshot.as_ref().is_none_or(|path| path.is_file());
-        if self.smoke && (smoke_complete || self.started.elapsed() > Duration::from_secs(60)) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        if startup {
+            ctx.request_repaint_after(Duration::from_millis(25));
         }
-        ctx.request_repaint_after(Duration::from_millis(100));
     }
 }

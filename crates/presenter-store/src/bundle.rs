@@ -8,9 +8,20 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
-const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
-const MAX_ASSET: u64 = 1024 * 1024 * 1024;
+const MAX_TOTAL: u64 = 64 * 1024 * 1024 * 1024;
+const MAX_ASSET: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_MANIFEST: u64 = 128 * 1024 * 1024;
+const MAX_METADATA: u64 = 512 * 1024 * 1024;
+
+fn account_metadata(total: &mut u64, size: u64) -> Result<()> {
+    if size > MAX_MANIFEST || size > MAX_METADATA.saturating_sub(*total) {
+        return Err(invalid(
+            "metadata exceeds 128 MiB per file or 512 MiB in total",
+        ));
+    }
+    *total += size;
+    Ok(())
+}
 #[derive(Serialize, Deserialize)]
 struct Manifest {
     format: String,
@@ -50,7 +61,8 @@ fn slide_paths(slide: &mut Slide, apply: &mut impl FnMut(&mut String) -> Result<
     }
     Ok(())
 }
-fn paths(ws: &mut Workspace, mut apply: impl FnMut(&mut String) -> Result<()>) -> Result<()> {
+/// Visit all paths whose files are carried by a portable workspace.
+pub fn visit_media_paths(ws: &mut Workspace, mut apply: impl FnMut(&mut String) -> Result<()>) -> Result<()> {
     for media in &mut ws.media {
         apply(&mut media.path)?;
     }
@@ -70,10 +82,10 @@ impl Store {
     pub fn export_bundle(&self, path: &Path, workspace: &Workspace) -> Result<()> {
         workspace.validate().map_err(StoreError::Invalid)?;
         let mut ws = workspace.clone();
-        let mut files = BTreeMap::<String, String>::new();
+        let mut files = BTreeMap::<String, (String, u64)>::new();
         let mut aliases = BTreeMap::<String, String>::new();
         let mut total = 0u64;
-        paths(&mut ws, |source| {
+        visit_media_paths(&mut ws, |source| {
             if let Some(entry) = aliases.get(source) {
                 *source = entry.clone();
                 return Ok(());
@@ -81,13 +93,13 @@ impl Store {
             let file = Path::new(source);
             let metadata = fs::metadata(file)?;
             if !metadata.is_file() || metadata.len() > MAX_ASSET {
-                return Err(invalid("asset is not a regular file or exceeds 1 GiB"));
+                return Err(invalid("asset is not a regular file or exceeds 16 GiB"));
             }
             total = total
                 .checked_add(metadata.len())
                 .ok_or_else(|| invalid("size overflow"))?;
             if total > MAX_TOTAL {
-                return Err(invalid("assets exceed 2 GiB"));
+                return Err(invalid("assets exceed 64 GiB"));
             }
             let ext = file
                 .extension()
@@ -95,18 +107,20 @@ impl Store {
                 .filter(|s| s.len() <= 12 && s.chars().all(|c| c.is_ascii_alphanumeric()))
                 .unwrap_or("bin");
             let entry = format!("assets/{}.{ext}", uuid::Uuid::new_v4());
-            files.insert(entry.clone(), source.clone());
+            files.insert(entry.clone(), (source.clone(), metadata.len()));
             aliases.insert(source.clone(), entry.clone());
             *source = entry;
             Ok(())
         })?;
         let mut native_sources = vec![];
         let mut native = vec![];
+        let mut metadata_size = 0;
         for p in &ws.presentations {
             if let Some(bytes) = self.load_native(&p.id)? {
+                account_metadata(&mut metadata_size, bytes.len() as u64)?;
                 total += bytes.len() as u64;
                 if total > MAX_TOTAL {
-                    return Err(invalid("package exceeds 2 GiB"));
+                    return Err(invalid("package exceeds 64 GiB"));
                 }
                 let entry = format!("native/{:04}.pro", native.len());
                 native_sources.push(NativeSource {
@@ -122,14 +136,12 @@ impl Store {
         }
         for source in &ws.native_sources {
             let bytes = self.load_native(&source.id)?.ok_or_else(|| invalid("a required workspace native source is missing; package export is blocked to preserve unknown data"))?;
-            if bytes.len() as u64 > MAX_MANIFEST {
-                return Err(invalid("native source exceeds 128 MiB"));
-            }
+            account_metadata(&mut metadata_size, bytes.len() as u64)?;
             total = total
                 .checked_add(bytes.len() as u64)
                 .ok_or_else(|| invalid("size overflow"))?;
             if total > MAX_TOTAL {
-                return Err(invalid("package exceeds 2 GiB"));
+                return Err(invalid("package exceeds 64 GiB"));
             }
             let entry = format!("native/{:04}.bin", native.len());
             native_sources.push(NativeSource {
@@ -144,7 +156,8 @@ impl Store {
             workspace: ws,
             native_sources,
         })?;
-        if manifest.len() as u64 > MAX_MANIFEST || files.len() + native.len() + 1 > 4096 {
+        account_metadata(&mut metadata_size, manifest.len() as u64)?;
+        if files.len() + native.len() + 1 > 4096 {
             return Err(invalid("manifest or entry count exceeds limit"));
         }
         let parent = path
@@ -158,11 +171,14 @@ impl Store {
             .compression_method(zip::CompressionMethod::Stored);
         writer.start_file("manifest.json", options)?;
         writer.write_all(&manifest)?;
-        for (entry, source) in files {
+        for (entry, (source, expected)) in files {
             let mut file = fs::File::open(source)?;
             let size = file.metadata()?.len();
-            writer.start_file(entry, options)?;
-            let actual = std::io::copy(&mut (&mut file).take(MAX_ASSET + 1), &mut writer)?;
+            if size != expected {
+                return Err(invalid("asset changed during export"));
+            }
+            writer.start_file(entry, options.large_file(size >= u32::MAX as u64))?;
+            let actual = std::io::copy(&mut (&mut file).take(size + 1), &mut writer)?;
             if actual != size || actual > MAX_ASSET {
                 return Err(invalid("asset changed during export"));
             }
@@ -188,6 +204,7 @@ impl Store {
             return Err(invalid("more than 4096 entries"));
         }
         let mut names = HashSet::new();
+        let mut metadata_size = 0;
         let mut total = 0u64;
         for i in 0..archive.len() {
             let entry = archive.by_index(i)?;
@@ -203,8 +220,16 @@ impl Store {
             {
                 return Err(invalid("symlink entry"));
             }
+            if !entry.name().starts_with("assets/") {
+                account_metadata(&mut metadata_size, entry.size())?;
+            }
             if entry.size() > MAX_ASSET {
-                return Err(invalid("entry exceeds 1 GiB"));
+                return Err(invalid("entry exceeds 16 GiB"));
+            }
+            if entry.size() > MAX_MANIFEST
+                && entry.size() > entry.compressed_size().saturating_mul(512)
+            {
+                return Err(invalid("archive expansion exceeds allowed ratio"));
             }
             total = total
                 .checked_add(entry.size())
@@ -228,7 +253,7 @@ impl Store {
         let mut ws = manifest.workspace;
         ws.validate().map_err(StoreError::Invalid)?;
         let mut asset_names = HashSet::new();
-        paths(&mut ws, |path| {
+        visit_media_paths(&mut ws, |path| {
             if !safe_name(path) || !path.starts_with("assets/") {
                 return Err(invalid("media reference points outside package assets"));
             }
@@ -294,14 +319,14 @@ impl Store {
                 .open(&dest)?;
             let mut entry = archive.by_name(&name)?;
             let size = entry.size();
-            let actual = std::io::copy(&mut (&mut entry).take(MAX_ASSET + 1), &mut file)?;
+            let actual = std::io::copy(&mut (&mut entry).take(size + 1), &mut file)?;
             if actual != size || actual > MAX_ASSET {
                 return Err(invalid("asset size mismatch"));
             }
             file.sync_all()?;
             remapped.insert(name, dest.to_string_lossy().into_owned());
         }
-        paths(&mut ws, |path| {
+        visit_media_paths(&mut ws, |path| {
             *path = remapped
                 .get(path)
                 .ok_or_else(|| invalid("missing asset mapping"))?
@@ -354,6 +379,18 @@ impl Store {
 mod tests {
     use super::*;
     #[test]
+    fn separate_metadata_budget_does_not_scale_with_video_size() {
+        let mut total = 0;
+        assert!(account_metadata(&mut total, MAX_MANIFEST + 1).is_err());
+        for _ in 0..4 {
+            account_metadata(&mut total, MAX_MANIFEST).unwrap();
+        }
+        assert_eq!(total, MAX_METADATA);
+        assert!(account_metadata(&mut total, 1).is_err());
+        assert_eq!(total, MAX_METADATA);
+    }
+
+    #[test]
     fn portable_workspace_restores_actual_media_and_native_envelopes() {
         let d = tempfile::tempdir().unwrap();
         let original = d.path().join("original.png");
@@ -361,6 +398,8 @@ mod tests {
         let store = Store::open(&d.path().join("first")).unwrap();
         let mut ws = Workspace::demo();
         let asset = presenter_core::MediaAsset {
+            markers: Vec::new(),
+            presentation: Default::default(),
             id: presenter_core::new_id(),
             name: "Original".into(),
             path: original.to_string_lossy().into_owned(),
@@ -373,6 +412,8 @@ mod tests {
         ws.presentations[0].slides[0]
             .objects
             .push(presenter_core::SlideObject {
+                builds: Default::default(),
+                appearance: Default::default(),
                 id: presenter_core::new_id(),
                 name: "Image".into(),
                 rect: Default::default(),
@@ -454,6 +495,8 @@ mod tests {
         ];
         workspace.media = vec![
             MediaAsset {
+                markers: Vec::new(),
+                presentation: Default::default(),
                 id: "image".into(),
                 name: "Image".into(),
                 path: image.to_string_lossy().into(),
@@ -462,6 +505,8 @@ mod tests {
                 muted: true,
             },
             MediaAsset {
+                markers: Vec::new(),
+                presentation: Default::default(),
                 id: "audio".into(),
                 name: "Tone".into(),
                 path: audio.to_string_lossy().into(),
@@ -472,6 +517,7 @@ mod tests {
         ];
         workspace.media_collections = vec![
             MediaCollection {
+                folder: false,
                 id: "root".into(),
                 name: "Media".into(),
                 parent_id: None,
@@ -479,6 +525,7 @@ mod tests {
                 kind: MediaCollectionKind::Media,
             },
             MediaCollection {
+                folder: false,
                 id: "child".into(),
                 name: "Объявления".into(),
                 parent_id: Some("root".into()),
@@ -486,6 +533,7 @@ mod tests {
                 kind: MediaCollectionKind::Media,
             },
             MediaCollection {
+                folder: false,
                 id: "audio-list".into(),
                 name: "Playlist".into(),
                 parent_id: None,
@@ -527,6 +575,8 @@ mod tests {
         fs::write(&target, b"previous package").unwrap();
         let mut ws = Workspace::demo();
         ws.media.push(presenter_core::MediaAsset {
+            markers: Vec::new(),
+            presentation: Default::default(),
             id: presenter_core::new_id(),
             name: "missing".into(),
             path: d.path().join("missing.mp4").to_string_lossy().into_owned(),

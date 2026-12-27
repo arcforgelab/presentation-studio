@@ -1,8 +1,10 @@
-name: Native development builds
+name: Ekkya desktop builds
 
 on:
   push:
+    branches: ['**'] # Release tags call this workflow once, via workflow_call.
   pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -10,17 +12,52 @@ permissions:
 
 concurrency:
   group: native-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_LTO: 'false'
   RUST_BACKTRACE: '1'
+  PYTHONUTF8: '1'
 
 jobs:
   linux:
-    name: Linux — full workspace and GStreamer
+    name: Arch Linux x86_64 / Studio
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    container: archlinux:base
+    timeout-minutes: 90
+    steps:
+      - name: Install Arch toolchain and media libraries
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git rust python openssl \
+            fontconfig libxkbcommon wayland libx11 libxcursor libxi libxrandr \
+            alsa-lib dbus vulkan-icd-loader vulkan-swrast gstreamer \
+            gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav gst-plugin-va
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test installers, websites and the full workspace
+        run: |
+          bash -n run.sh
+          python3 -m unittest discover -s packaging -p 'test_*.py'
+          python3 -m unittest discover -s packaging/linux -p 'test_*.py'
+          cargo test --locked --workspace --all-targets
+      - name: Build operator, runtime and worker, then check the self-extracting installer
+        run: |
+          cargo build --locked --release --bins
+          bash packaging/ci/package.sh linux
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: native-linux
+          path: artifacts/native/*.run
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  windows:
+    name: Windows x64 / Studio and Migrator (MinGW)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -28,131 +65,101 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
-      - name: Install native development dependencies
+      - name: Install MinGW, NSIS and the matching GStreamer SDK
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            build-essential pkg-config python3 libfontconfig1-dev \
-            libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev \
-            libwayland-dev libudev-dev libasound2-dev libdbus-1-dev \
-            libegl1-mesa-dev libvulkan1 mesa-vulkan-drivers \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            gstreamer1.0-tools gstreamer1.0-plugins-base \
-            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
-            gstreamer1.0-plugins-ugly gstreamer1.0-libav
-      - name: Select Rust stable
-        run: |
-          rustup toolchain install stable --profile minimal
+          sudo apt-get install --no-install-recommends -y g++-mingw-w64-x86-64 llvm nsis msitools pkg-config
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
           rustup override set stable
-          rustc --version
-      - name: Check launchers and packaging
+          bash packaging/ci/sdk.sh windows
+      - name: Build both applications with the complete media worker
         run: |
-          bash -n run.sh
-          python3 -m unittest discover -s packaging -p 'test_*.py'
-      - name: Check installed GStreamer features
-        run: |
-          pkg-config --modversion gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0
-          gst-inspect-1.0 videotestsrc
-          gst-inspect-1.0 appsink
-          gst-inspect-1.0 libav
-      - name: Test complete workspace
-        run: cargo test --locked --workspace --all-targets
-      - name: Build all three development executables
-        run: cargo build --locked --workspace --bins
-      - name: Assemble dependency-dependent development archive
-        run: |
-          python3 packaging/collect_notices.py --output artifacts/notices
-          python3 packaging/bundle.py --platform linux --bin-dir target/debug --notices artifacts/notices --output artifacts/presentation-studio-linux-dev
-          tar -czf artifacts/presentation-studio-linux-dev.tar.gz -C artifacts presentation-studio-linux-dev
+          cargo build --locked --release --bins --target x86_64-pc-windows-gnu
+          CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p ekkya-migrator --target x86_64-pc-windows-gnu
+          bash packaging/ci/package.sh windows
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: linux-native-development-archive
-          path: artifacts/presentation-studio-linux-dev.tar.gz
+          name: native-windows
+          path: artifacts/native/
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14
 
-  macos:
-    name: macOS — full native workspace, unsigned development wrapper
-    runs-on: macos-15
+  windows-test:
+    name: Windows 2025 / MSVC tests and packaged media startup
+    needs: windows
+    runs-on: windows-2025
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          python-version: '3.13'
-      - name: Install GStreamer and pkg-config
-        run: brew install gstreamer pkgconf
-      - name: Select Rust stable
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup override set stable
-          rustc --version
-      - name: Verify native prerequisites and packaging
-        run: |
-          pkg-config --modversion gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0
-          gst-inspect-1.0 videotestsrc
-          gst-inspect-1.0 appsink
-          python3 -m unittest discover -s packaging -p 'test_*.py'
-      - name: Test complete native workspace
-        run: cargo test --locked --workspace --all-targets
-      - name: Build all three native development executables
-        run: cargo build --locked --workspace --bins
-      - name: Assemble unsigned dependency-dependent app wrapper
-        run: |
-          python3 packaging/collect_notices.py --output artifacts/notices
-          python3 packaging/bundle.py --platform macos --bin-dir target/debug --notices artifacts/notices --output artifacts/presentation-studio-macos-dev
-          otool -L target/debug/presenter-media-worker > artifacts/presentation-studio-macos-dev/native-dependencies.txt
-          tar -czf artifacts/presentation-studio-macos-dev.tar.gz -C artifacts presentation-studio-macos-dev
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: macos-unsigned-native-development-archive
-          path: artifacts/presentation-studio-macos-dev.tar.gz
-          if-no-files-found: error
-          retention-days: 14
-
-  windows:
-    name: Windows — portable UI/core/runtime checks, no video-worker qualification
-    runs-on: windows-2025
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.13'
-      - name: Select Rust stable MSVC
+          name: native-windows
+          path: artifacts/native
+      - name: Install Studio in a disposable folder and exercise the shipped executables
         shell: pwsh
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup override set stable
-          rustc --version
-      - name: Check PowerShell launcher syntax and packaging
+          function Invoke-CheckedProgram([string]$File, [string]$Arguments) {
+            $result = Start-Process -FilePath $File -ArgumentList $Arguments -Wait -PassThru
+            if ($result.ExitCode -ne 0) { throw "$File exited with $($result.ExitCode)" }
+          }
+          $dest = Join-Path $env:RUNNER_TEMP 'Ekkya Studio'
+          $setup = Get-Item artifacts/native/Ekkya-Studio-*-Windows-x64.exe
+          Invoke-CheckedProgram $setup.FullName "/S /D=$dest"
+          Invoke-CheckedProgram "$dest\presenter.exe" '--version'
+          Invoke-CheckedProgram "$dest\presenter-runtime.exe" '--prepare-media'
+          $migrator = Get-Item artifacts/native/Ekkya-Migrator-*-Windows-x64.exe
+          Expand-Archive -LiteralPath ($migrator.FullName -replace '\.exe$', '.zip') -DestinationPath unpacked
+          if ((Get-FileHash 'unpacked/Ekkya Migrator.exe').Hash -ne (Get-FileHash $migrator).Hash) {
+            throw 'Migrator ZIP and EXE do not match'
+          }
+          Invoke-CheckedProgram $migrator.FullName '--version'
+      - name: Verify PowerShell launcher and run portable workspace tests
         shell: pwsh
         run: |
           $parseErrors = $null
           $parseTokens = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'run.ps1'), [ref]$parseTokens, [ref]$parseErrors) | Out-Null
           if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
-          python -m unittest discover -s packaging -p 'test_*.py'
+          $kits = Get-Item 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\rc.exe'
+          $env:RC = ($kits | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          cargo test --locked --workspace --exclude presenter-media --all-targets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test workspace excluding the GStreamer-enabled media package
-        run: cargo test --locked --workspace --exclude presenter-media --all-targets
-      - name: Test portable shared media transport without GStreamer
-        run: cargo test --locked -p presenter-media --no-default-features --lib
-      - name: Build operator and output runtime without native media worker
-        run: cargo build --locked -p presenter -p presenter-runtime --bins
-      - name: Stage explicitly partial native build artifacts
-        shell: pwsh
+          cargo test --locked -p presenter-media --no-default-features --lib
+
+  macos:
+    name: macOS Universal 2 / Studio and Migrator
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Install both Rust targets and GStreamer Universal
         run: |
-          New-Item -ItemType Directory -Path artifacts/windows-portable-checks | Out-Null
-          Copy-Item target/debug/presenter.exe,target/debug/presenter-runtime.exe artifacts/windows-portable-checks
-          'Portable UI/core/output runtime build only. GStreamer media worker is excluded and video is not qualified. This is not a complete distribution.' | Set-Content artifacts/windows-portable-checks/READ-ME-FIRST.txt
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup override set stable
+          bash packaging/ci/sdk.sh macos
+      - name: Test the native workspace
+        run: DYLD_LIBRARY_PATH="$GST_PREFIX/lib" cargo test --locked --workspace --all-targets
+      - name: Build both architectures, verify ad hoc signatures and reopen the DMG
+        run: |
+          cargo build --locked --release --bins --target aarch64-apple-darwin --target x86_64-apple-darwin
+          CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p ekkya-migrator --target aarch64-apple-darwin --target x86_64-apple-darwin
+          bash packaging/ci/package.sh macos
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: windows-partial-operator-runtime-no-video-worker
-          path: artifacts/windows-portable-checks
+          name: native-macos
+          path: artifacts/native/
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14

@@ -1,8 +1,11 @@
 //! Shared document-coordinate renderer for thumbnails, editing, Audience and Stage.
 //! Parley performs all slide text shaping and line breaking. egui supplies the GPU
 //! texture/geometry transport, never its own text layout for slide content.
+mod patterns;
+mod shapes;
 mod text;
 mod text_editor;
+mod text_effects;
 pub use text_editor::{
     RichTextEditError, RichTextHistory, TextStylePatch, apply_rich_text_style,
     char_selection_to_byte_range, edit_rich_text, edit_rich_text_with_language,
@@ -30,6 +33,7 @@ pub struct RenderOptions {
     pub transparent_background: bool,
     pub opacity: f32,
     pub show_bounds: bool,
+    pub build_opacity: Vec<f32>,
 }
 impl Default for RenderOptions {
     fn default() -> Self {
@@ -37,6 +41,7 @@ impl Default for RenderOptions {
             transparent_background: false,
             opacity: 1.0,
             show_bounds: false,
+            build_opacity: vec![],
         }
     }
 }
@@ -57,6 +62,8 @@ pub struct CompositionLayer<'a> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
+    #[error("A logical screen preview needs a live output compositor")]
+    LiveScreenRequired,
     #[error("Invalid slide or export geometry")]
     InvalidGeometry,
     #[error("Image cannot be read: {0}")]
@@ -71,13 +78,41 @@ struct CachedTexture {
 #[derive(Default)]
 pub struct Renderer {
     text: TextEngine,
+    workspace_fonts: presenter_core::WorkspaceFonts,
     textures: HashMap<u64, CachedTexture>,
+    shape_rasters: shapes::Cache,
     clock: u64,
     cached_bytes: usize,
     errors: Vec<String>,
 }
 
 impl Renderer {
+    pub fn workspace_fonts(&self) -> presenter_core::WorkspaceFonts {
+        self.workspace_fonts.clone()
+    }
+
+    /// Callers can pass the shared set on every frame. Rebuild font and
+    /// glyph caches only when the set changes, also dropping the old faces.
+    pub fn set_workspace_fonts(&mut self, fonts: presenter_core::WorkspaceFonts) {
+        if std::sync::Arc::ptr_eq(&fonts, &self.workspace_fonts)
+            || (fonts.is_empty() && self.workspace_fonts.is_empty())
+        {
+            return;
+        }
+        self.clear_cache();
+        self.text = TextEngine::default();
+        for (index, bytes) in fonts.iter().enumerate() {
+            if !self.text.register_font(bytes.clone()) {
+                self.errors
+                    .push(format!("Invalid embedded font #{}", index + 1));
+            }
+        }
+        self.workspace_fonts = fonts;
+    }
+
+    pub fn font_families(&mut self) -> &[String] {
+        self.text.families()
+    }
     /// The built-in Stage fallback is shared by the operator preview and real output.
     pub fn paint_builtin_stage(
         &mut self,
@@ -86,6 +121,9 @@ impl Renderer {
         live: &LiveState,
         clock: StageClock,
     ) -> Rect {
+        if live.stage_layouts.is_empty() {
+            return self.paint_stage(ui, rect, presenter_core::default_stage_text(), live, clock);
+        }
         self.paint_stage(
             ui,
             rect,
@@ -104,6 +142,20 @@ impl Renderer {
         live: &LiveState,
         clock: StageClock,
     ) -> Rect {
+        self.paint_stage_with_screens(ui, rect, layout, live, clock, |_, _, _| {})
+    }
+
+    /// The caller owns the source screen, its media textures and transition
+    /// state. Insert its composition in the object's original stacking order.
+    pub fn paint_stage_with_screens(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        layout: &StageLayout,
+        live: &LiveState,
+        clock: StageClock,
+        mut preview: impl FnMut(&mut Self, &mut egui::Ui, &str),
+    ) -> Rect {
         let resolved = resolve_stage(layout, live, clock);
         if !valid_slide(&resolved.slide) || !rect.is_finite() || !rect.is_positive() {
             return Rect::NOTHING;
@@ -119,7 +171,9 @@ impl Renderer {
         };
         for object in resolved.slide.objects.iter().filter(|o| o.visible) {
             part.objects.clear();
-            if let Some(source) = resolved.slide_images.get(&object.id) {
+            let screen = resolved.screen_previews.get(&object.id);
+            let image = resolved.slide_images.get(&object.id);
+            if screen.is_some() || image.is_some() {
                 if object.fill.is_some() {
                     let mut backdrop = object.clone();
                     backdrop.content = ObjectContent::Shape {
@@ -131,12 +185,23 @@ impl Renderer {
                     part.objects.push(backdrop);
                     self.paint_slide(ui, canvas, &part, &foreground);
                 }
-                if let Some(source) = source {
-                    let target = Rect::from_min_size(
-                        canvas.min + Vec2::new(object.rect.x, object.rect.y) * scale,
-                        Vec2::new(object.rect.width, object.rect.height) * scale,
-                    );
-                    self.paint_slide(ui, target, source, &RenderOptions::default());
+                let target = Rect::from_min_size(
+                    canvas.min + Vec2::new(object.rect.x, object.rect.y) * scale,
+                    Vec2::new(object.rect.width, object.rect.height) * scale,
+                );
+                let clip = ui.clip_rect().intersect(canvas).intersect(target);
+                if !clip.is_positive() || !target.is_finite() {
+                    continue;
+                }
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(target));
+                child.set_clip_rect(clip);
+                if let Some(id) = screen {
+                    // An unavailable source must never leave the previous frame
+                    // or reveal the placeholder's static text.
+                    child.painter().rect_filled(target, 0., Color32::BLACK);
+                    preview(self, &mut child, id);
+                } else if let Some(Some(source)) = image {
+                    self.paint_slide(&mut child, target, source, &RenderOptions::default());
                 }
             } else {
                 part.objects.push(object.clone());
@@ -169,10 +234,22 @@ impl Renderer {
             painter.rect_filled(canvas, 0.0, color(slide.background));
         }
         let scale = canvas.width() / slide.width;
-        for object in slide.objects.iter().filter(|object| object.visible) {
+        for (index, object) in slide
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, object)| object.visible)
+        {
+            let factor = options.build_opacity.get(index).copied().unwrap_or(1.);
+            if factor <= 0. {
+                continue;
+            }
             if !valid_object(object) {
                 continue;
             }
+            let mut painter = painter.clone();
+            painter.multiply_opacity(safe_opacity(object.appearance.opacity * factor));
+            let flip = object.appearance.flip_mode();
             let bounds = Rect::from_min_size(
                 canvas.min + Vec2::new(object.rect.x, object.rect.y) * scale,
                 Vec2::new(object.rect.width, object.rect.height) * scale,
@@ -183,7 +260,7 @@ impl Renderer {
                         &painter,
                         bounds,
                         object.rotation,
-                        ShapeKind::Rectangle,
+                        &ShapeKind::Rectangle,
                         *fill,
                         [0; 4],
                         0.0,
@@ -195,6 +272,7 @@ impl Renderer {
                                 texture,
                                 bounds,
                                 object.rotation,
+                                flip,
                                 Color32::from_white_alpha(
                                     (safe_opacity(*opacity) * 255.0).round() as u8
                                 ),
@@ -217,7 +295,14 @@ impl Renderer {
                         self.cache_texture(painter.ctx(), key, raster);
                     }
                     if let Some(texture) = self.texture(key) {
-                        paint_texture(&painter, texture, bounds, object.rotation, Color32::WHITE);
+                        paint_texture(
+                            &painter,
+                            texture,
+                            bounds,
+                            object.rotation,
+                            flip,
+                            Color32::WHITE,
+                        );
                     }
                 }
                 ObjectContent::Image { path, opacity } => {
@@ -227,6 +312,7 @@ impl Renderer {
                             texture,
                             bounds,
                             object.rotation,
+                            flip,
                             Color32::from_white_alpha(
                                 (safe_opacity(*opacity) * 255.0).round() as u8
                             ),
@@ -242,6 +328,32 @@ impl Renderer {
                         );
                     }
                 }
+                ObjectContent::Shape { shape, .. } if shape.is_extended() => {
+                    let limit = painter
+                        .ctx()
+                        .input(|input| input.max_texture_side)
+                        .min(8192);
+                    if let Some(spec) = shapes::Raster::new(
+                        object,
+                        scale * painter.pixels_per_point(),
+                        limit as u32,
+                    ) {
+                        if !self.textures.contains_key(&spec.key) {
+                            let raster = self.shape_rasters.image(&spec);
+                            self.upload_texture(painter.ctx(), spec.key, &raster);
+                        }
+                        if let Some(texture) = self.texture(spec.key) {
+                            paint_texture(
+                                &painter,
+                                texture,
+                                bounds.expand(spec.padding() * scale),
+                                object.rotation,
+                                flip,
+                                Color32::WHITE,
+                            );
+                        }
+                    }
+                }
                 ObjectContent::Shape {
                     shape,
                     fill,
@@ -249,9 +361,16 @@ impl Renderer {
                     stroke_width,
                 } => paint_shape(
                     &painter,
-                    bounds,
+                    if matches!(shape, ShapeKind::Line) && matches!(flip, 1 | 2) {
+                        Rect {
+                            min: bounds.right_top(),
+                            max: bounds.left_bottom(),
+                        }
+                    } else {
+                        bounds
+                    },
                     object.rotation,
-                    *shape,
+                    shape,
                     *fill,
                     *stroke,
                     stroke_width.max(0.0) * scale,
@@ -288,7 +407,7 @@ impl Renderer {
         if let Some(texture) = self.texture(key) {
             let mut painter = ui.painter().with_clip_rect(rect);
             painter.multiply_opacity(safe_opacity(opacity));
-            paint_texture(&painter, texture, rect, 0.0, Color32::WHITE);
+            paint_texture(&painter, texture, rect, 0.0, 0, Color32::WHITE);
         }
     }
 
@@ -307,7 +426,7 @@ impl Renderer {
                     LayerContent::Texture(texture) => {
                         let mut painter = ui.painter().with_clip_rect(rect);
                         painter.multiply_opacity(safe_opacity(item.opacity));
-                        paint_texture(&painter, *texture, rect, 0.0, Color32::WHITE);
+                        paint_texture(&painter, *texture, rect, 0.0, 0, Color32::WHITE);
                     }
                     LayerContent::Slide(slide) => {
                         self.paint_slide(
@@ -336,6 +455,7 @@ impl Renderer {
     }
     pub fn clear_cache(&mut self) {
         self.textures.clear();
+        self.shape_rasters = Default::default();
         self.cached_bytes = 0;
     }
 
@@ -427,6 +547,21 @@ impl Renderer {
                 )
             }
             ObjectContent::Image { path, .. } => Some(load_image(path)?),
+            ObjectContent::Shape { shape, .. } if shape.is_extended() => {
+                if let Some(spec) = shapes::Raster::new(object, scale, 8192) {
+                    let image = self.shape_rasters.image(&spec);
+                    // Preserve the complete centred stroke, including its
+                    // outside half, without moving the pivot for rotation.
+                    let mut padded = object.clone();
+                    let pad = spec.padding();
+                    padded.rect.x -= pad;
+                    padded.rect.y -= pad;
+                    padded.rect.width += 2. * pad;
+                    padded.rect.height += 2. * pad;
+                    composite_object(output, &padded, Some(&image), scale, offset, slide_size);
+                }
+                return Ok(());
+            }
             ObjectContent::Shape { .. } => None,
         };
         composite_object(output, object, raster.as_ref(), scale, offset, slide_size);
@@ -443,6 +578,11 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<RgbaImage, RenderError> {
+        // A still export has neither decoded frames nor a screen compositor.
+        // An explicit error prevents exporting the object's stale fallback.
+        if layout.screen_preview_ids().next().is_some() {
+            return Err(RenderError::LiveScreenRequired);
+        }
         let resolved = resolve_stage(layout, live, clock);
         let mut blank = resolved.slide.clone();
         blank.objects.clear();
@@ -517,6 +657,9 @@ impl Renderer {
                 image::imageops::FilterType::Triangle,
             );
         }
+        self.upload_texture(context, key, &image);
+    }
+    fn upload_texture(&mut self, context: &egui::Context, key: u64, image: &RgbaImage) {
         let bytes = image.as_raw().len();
         while self.cached_bytes + bytes > CACHE_BUDGET && !self.textures.is_empty() {
             let oldest = *self
@@ -643,6 +786,7 @@ fn paint_texture(
     texture: egui::TextureId,
     bounds: Rect,
     rotation: f32,
+    flip: u64,
     tint: Color32,
 ) {
     let mut mesh = egui::Mesh::with_texture(texture);
@@ -654,7 +798,10 @@ fn paint_texture(
     ] {
         mesh.vertices.push(egui::epaint::Vertex {
             pos: rotated(position, bounds.center(), rotation),
-            uv,
+            uv: egui::pos2(
+                if flip & 2 != 0 { 1. - uv.x } else { uv.x },
+                if flip & 1 != 0 { 1. - uv.y } else { uv.y },
+            ),
             color: tint,
         });
     }
@@ -665,7 +812,7 @@ fn paint_shape(
     painter: &Painter,
     bounds: Rect,
     rotation: f32,
-    shape: ShapeKind,
+    shape: &ShapeKind,
     fill: Color,
     stroke: Color,
     stroke_width: f32,
@@ -689,6 +836,7 @@ fn paint_shape(
             })
             .collect(),
         ShapeKind::Line => vec![bounds.left_top(), bounds.right_bottom()],
+        _ => return, // Extended paths use a shared antialiased texture.
     }
     .into_iter()
     .map(|point| rotated(point, center, rotation))
@@ -733,8 +881,18 @@ fn composite_object(
             }
             let dx = slide_x - center_x;
             let dy = slide_y - center_y;
-            let local_x = dx * cos + dy * sin + object.rect.width * 0.5;
-            let local_y = -dx * sin + dy * cos + object.rect.height * 0.5;
+            let u = dx * cos + dy * sin;
+            let v = -dx * sin + dy * cos;
+            let local_x = if object.appearance.flip_horizontal {
+                -u
+            } else {
+                u
+            } + object.rect.width * 0.5;
+            let local_y = if object.appearance.flip_vertical {
+                -v
+            } else {
+                v
+            } + object.rect.height * 0.5;
             if local_x < 0.0
                 || local_y < 0.0
                 || local_x >= object.rect.width
@@ -799,9 +957,20 @@ fn composite_object(
                             }
                             Rgba(*stroke)
                         }
+                        _ => {
+                            let Some(image) = raster else { continue };
+                            shapes::sample(
+                                image,
+                                local_x / object.rect.width,
+                                local_y / object.rect.height,
+                            )
+                        }
                     }
                 }
             };
+            let mut source = source;
+            source.0[3] =
+                (f32::from(source.0[3]) * safe_opacity(object.appearance.opacity)).round() as u8;
             output.get_pixel_mut(x, y).blend(&source);
         }
     }
@@ -811,6 +980,36 @@ fn composite_object(
 mod tests {
     use super::*;
     use presenter_core::{Rect as DocumentRect, TextAlign, TextSpan, new_id};
+
+    #[test]
+    fn embedded_font_family_is_scoped_to_the_active_workspace() {
+        let mut renderer = Renderer::default();
+        // Give the bundled test face a unique family so host fonts cannot
+        // make this assertion pass accidentally.
+        let mut data = include_bytes!("../assets/DejaVuSans.ttf").to_vec();
+        for utf16 in [false, true] {
+            let encode = |value: &str| {
+                if utf16 {
+                    value.encode_utf16().flat_map(u16::to_be_bytes).collect()
+                } else {
+                    value.as_bytes().to_vec()
+                }
+            };
+            let from = encode("DejaVu Sans");
+            let to = encode("Ekkya Tests");
+            while let Some(start) = data.windows(from.len()).position(|w| w == from) {
+                data[start..start + to.len()].copy_from_slice(&to);
+            }
+        }
+        let has_font = |r: &mut Renderer| r.font_families().iter().any(|f| f == "Ekkya Tests");
+        assert!(!has_font(&mut renderer));
+        renderer.set_workspace_fonts(vec![std::sync::Arc::new(data)].into());
+        assert!(has_font(&mut renderer));
+        renderer.set_workspace_fonts(Default::default());
+        assert!(!has_font(&mut renderer));
+        renderer.set_workspace_fonts(vec![std::sync::Arc::new(vec![1; 10])].into());
+        assert_eq!(renderer.take_errors().len(), 1);
+    }
 
     #[test]
     fn offscreen_slide_and_text_do_not_allocate_textures_or_read_images() {
@@ -987,6 +1186,7 @@ mod tests {
     fn aspect_ratio_and_rotation_apply_to_export() {
         let mut renderer = Renderer::default();
         let slide = Slide {
+            behavior: Default::default(),
             id: new_id(),
             name: "geometry".into(),
             group: "".into(),
@@ -997,6 +1197,8 @@ mod tests {
             transition_ms: 0,
             media: None,
             objects: vec![SlideObject {
+                builds: Default::default(),
+                appearance: Default::default(),
                 id: new_id(),
                 name: "shape".into(),
                 rect: DocumentRect {
@@ -1245,6 +1447,124 @@ mod stage_and_fill_tests {
         assert_eq!(raster.get_pixel(10, 10).0, [0, 255, 0, 255]);
         assert_eq!(raster.get_pixel(60, 40).0, [255, 0, 0, 255]);
     }
+    #[test]
+    fn stage_screen_preview_is_clipped_and_preserves_stacking_without_static_fallback() {
+        let mut slide = blank();
+        slide.objects[0].rect.x = -10.;
+        let mut top = slide.objects[0].clone();
+        top.id = "top".into();
+        top.content = ObjectContent::Shape {
+            shape: ShapeKind::Rectangle,
+            fill: [255, 0, 0, 255],
+            stroke: [0; 4],
+            stroke_width: 0.,
+        };
+        let id = slide.objects[0].id.clone();
+        slide.objects.push(top);
+        let layout = StageLayout {
+            id: "stage".into(),
+            name: "Stage".into(),
+            slide,
+            bindings: vec![StageBinding {
+                object_id: id,
+                source: StageSource::ScreenPreview {
+                    output_id: "hall".into(),
+                },
+            }],
+        };
+        let live = LiveState::default();
+        let clock = StageClock::default();
+        let mut renderer = Renderer::default();
+        assert!(matches!(
+            renderer.export_stage(&layout, &live, clock, 120, 80),
+            Err(RenderError::LiveScreenRequired)
+        ));
+        let context = egui::Context::default();
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(120., 80.));
+        let mut result = context.run_ui(
+            egui::RawInput {
+                screen_rect: Some(canvas),
+                ..Default::default()
+            },
+            |ui| {
+                renderer.paint_stage_with_screens(
+                    ui,
+                    canvas,
+                    &layout,
+                    &live,
+                    clock,
+                    |_, sub, output_id| {
+                        assert_eq!(output_id, "hall");
+                        assert_eq!(sub.clip_rect(), sub.max_rect().intersect(canvas));
+                        sub.painter()
+                            .rect_filled(sub.max_rect(), 0., Color32::GREEN);
+                    },
+                );
+            },
+        );
+        result.textures_delta.clear();
+        let painted = result
+            .shapes
+            .iter()
+            .position(|s| matches!(&s.shape,egui::Shape::Rect(r) if r.fill == Color32::GREEN))
+            .unwrap();
+        assert!(painted > 0 && painted + 1 < result.shapes.len());
+        assert!(
+            result.shapes[painted + 1..]
+                .iter()
+                .any(|s| !matches!(s.shape, egui::Shape::Noop))
+        );
+    }
+
+    #[test]
+    fn stage_audio_and_capture_pixels_refresh_and_clear_in_the_same_renderer() {
+        let mut slide = Slide::text("Status", "", "");
+        slide.background = [0, 0, 0, 255];
+        slide.objects[0].rect = presenter_core::Rect {
+            x: 0.,
+            y: 0.,
+            width: 960.,
+            height: 1080.,
+        };
+        let mut status = slide.objects[0].clone();
+        status.id = "capture".into();
+        status.rect.x = 960.;
+        slide.objects.push(status);
+        let layout = StageLayout {
+            id: "stage".into(),
+            name: "Stage".into(),
+            bindings: vec![
+                StageBinding {
+                    object_id: slide.objects[0].id.clone(),
+                    source: StageSource::AudioRemaining,
+                },
+                StageBinding {
+                    object_id: slide.objects[1].id.clone(),
+                    source: StageSource::CaptureStatus,
+                },
+            ],
+            slide,
+        };
+        let mut renderer = Renderer::default();
+        let mut export = |live: &LiveState| {
+            renderer
+                .export_stage(&layout, live, StageClock::default(), 640, 360)
+                .unwrap()
+        };
+        let mut live = LiveState::default();
+        let idle = export(&live);
+        live.audio_remaining_seconds = Some(122);
+        live.capture_status = "Запись".into();
+        let active = export(&live);
+        for x in [0, 320] {
+            assert!(
+                image::imageops::crop_imm(&idle, x, 0, 320, 360).to_image()
+                    != image::imageops::crop_imm(&active, x, 0, 320, 360).to_image()
+            );
+        }
+        assert!(export(&LiveState::default()) == idle);
+    }
+
     #[test]
     fn gpu_stage_composes_dynamic_text_and_slide_snapshots_through_shared_renderer() {
         let mut s = blank();

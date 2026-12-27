@@ -38,10 +38,11 @@ def assemble(bin_dir: Path, output: Path, target: str, version: str, notices: Pa
         staging = Path(temporary) / output.name
         staging.mkdir()
         if target == "macos":
-            app = staging / "Presentation Studio Dev.app"
+            app = staging / "Ekkya Studio.app"
             executables = app / "Contents" / "MacOS"
             resources = app / "Contents" / "Resources"
             resources.mkdir(parents=True)
+            shutil.copy2(ROOT / "packaging/icons/ekkya-studio.icns", resources / "Ekkya.icns")
             with (ROOT / "packaging/macos/Info.plist").open("rb") as stream:
                 plist = plistlib.load(stream)
             plist["CFBundleShortVersionString"] = version
@@ -65,6 +66,7 @@ def assemble(bin_dir: Path, output: Path, target: str, version: str, notices: Pa
             executables = staging
             resources = staging / "resources"
             resources.mkdir()
+            shutil.copy2(ROOT / "packaging/icons/ekkya-studio.ico", resources)
         executables.mkdir(parents=True, exist_ok=True)
         for source in sources:
             destination = executables / source.name
@@ -72,16 +74,24 @@ def assemble(bin_dir: Path, output: Path, target: str, version: str, notices: Pa
             if target != "windows":
                 destination.chmod(destination.stat().st_mode | 0o111)
         shutil.copy2(ROOT / "packaging/DEVELOPMENT-BUNDLE.txt", staging / "READ-ME-FIRST.txt")
+        lessons = resources / "lessons"
+        lessons.mkdir()
+        for name in ("slides.mp4", "outputs.mp4"):
+            shutil.copy2(ROOT / "apps/presenter/assets/lessons" / name, lessons / name)
         font_license = resources / "licenses" / "DejaVu"
         font_license.mkdir(parents=True)
         shutil.copy2(ROOT / "crates/presenter-render/assets/FONT-LICENSE.txt", font_license / "LICENSE.txt")
-        for name, source in (("Roboto", "fonts"), ("Phosphor", "icons")):
+        for name, source in (("Roboto", "fonts"), ("Phosphor", "icons"), ("Inter", "inter")):
             directory = resources / "licenses" / name
             directory.mkdir(parents=True)
             shutil.copy2(ROOT / "apps/presenter/assets" / source / "LICENSE", directory / "LICENSE.txt")
+        shutil.copy2(ROOT / "packaging" / "EKKYA-NOTICE.txt", resources / "licenses" / "Ekkya-Studio.txt")
+        bible_notice = resources / "licenses" / "RUSSYN"
+        bible_notice.mkdir(parents=True)
+        shutil.copy2(ROOT / "crates/presenter-bible/assets/RUSSYN.md", bible_notice / "SOURCE.md")
         if notices is not None:
             shutil.copytree(notices, resources / "third-party")
-        manifest = {"package": "Presentation Studio", "version": version, "distribution": "unsigned-development", "target_os": target, "assembly_host": platform.platform(), "gstreamer": "bundled host-matched Linux media runtime; glibc and graphics drivers remain external" if runtime_dir is not None else "external; not included", "media_runtime_included": runtime_dir is not None, "binaries": [source.name for source in sources], "third_party_inventory_included": notices is not None}
+        manifest = {"package": "Ekkya Studio", "version": version, "distribution": "unsigned-development", "target_os": target, "assembly_host": platform.platform(), "gstreamer": "bundled host-matched Linux media runtime; glibc and graphics drivers remain external" if runtime_dir is not None else "external; not included", "media_runtime_included": runtime_dir is not None, "binaries": [source.name for source in sources], "third_party_inventory_included": notices is not None}
         (staging / "bundle-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         # Same filesystem as output, so a completed staging tree is published in one rename.
         if output.exists():

@@ -7,13 +7,47 @@ use super::*;
 mod keymap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
+pub(crate) enum Action {
     About,
     Settings,
+    SettingsSection(settings::SettingsPage),
+    CheckUpdates,
     KeyboardMappings,
     TestPatterns,
     Quit,
     NewPresentation,
+    NewLibrary,
+    ImportClipboard,
+    ImportPpt,
+    ImportPptImages,
+    Print,
+    ExportSlides,
+    ExportPlaylist,
+    ExportThemes,
+    ExportLegacy,
+    MatchStyle,
+    NextBackground,
+    PreviousBackground,
+    ShowAnnouncement,
+    StageOnly,
+    Timecode,
+    Planning,
+    Calendar,
+    CuePalette,
+    ContentBrowser,
+    Support,
+    Guide,
+    FeatureCatalog,
+    Training,
+    Samples,
+    Status,
+    ReportIssue,
+    Feedback,
+    WhatsNew,
+    ReleaseNotes,
+    FindPointer,
+    CaptureSettings,
+    CaptureToggle,
     NewPlaylist,
     NewSection,
     NewSlide,
@@ -74,6 +108,7 @@ enum Action {
     Audience,
     Stage,
     MediaBin,
+    MenuBar,
     ContinuousPlaylist,
     Grid,
     Easy,
@@ -153,51 +188,40 @@ fn separator() -> Item {
         content: Content::Separator,
     }
 }
+#[path = "ui_desktop_menu.rs"]
+mod desktop;
 fn menus() -> Vec<Item> {
     use Action::*;
     vec![
         submenu(
-            "Presentation Studio",
-            "Presentation Studio",
+            "Ekkya Studio",
+            "Ekkya Studio",
             vec![
-                item(
-                    "About Presentation Studio…",
-                    "О Presentation Studio…",
-                    About,
-                ),
-                shortcut("Settings…", "Настройки…", "Ctrl+,", Settings),
-                unavailable(
-                    "Account…",
-                    "Учётная запись…",
-                    "Online accounts are not connected",
-                    "Онлайн-сервисы не подключены",
-                ),
+                item("About Ekkya Studio", "О приложении Ekkya Studio", About),
+                Item {
+                    english: "Settings",
+                    russian: "Настройки",
+                    shortcut: "Ctrl+,",
+                    content: Content::Submenu(
+                        settings::SettingsPage::ALL
+                            .into_iter()
+                            .map(|page| {
+                                item(
+                                    page.label(false),
+                                    page.label(true),
+                                    if page == settings::SettingsPage::General {
+                                        Settings
+                                    } else {
+                                        SettingsSection(page)
+                                    },
+                                )
+                            })
+                            .collect(),
+                    ),
+                },
+                item("Check for Updates", "Проверить обновления", CheckUpdates),
                 separator(),
-                item(
-                    "Groups and arrangements…",
-                    "Группы и порядок…",
-                    Arrangements,
-                ),
-                unavailable(
-                    "Slide labels…",
-                    "Метки слайдов…",
-                    "Custom slide label sets are not implemented",
-                    "Наборы меток слайдов пока не реализованы",
-                ),
-                separator(),
-                unavailable(
-                    "Check for updates…",
-                    "Проверить обновления…",
-                    "Automatic updates are not configured",
-                    "Автоматическое обновление не настроено",
-                ),
-                separator(),
-                shortcut(
-                    "Quit Presentation Studio",
-                    "Завершить Presentation Studio",
-                    "Ctrl+Q",
-                    Quit,
-                ),
+                shortcut("Quit", "Выйти", "Ctrl+Q", Quit),
             ],
         ),
         submenu(
@@ -225,8 +249,8 @@ fn menus() -> Vec<Item> {
                     vec![
                         shortcut("File…", "Файл…", "Ctrl+O", ImportFile),
                         item(
-                            "ProPresenter library / workspace…",
-                            "Библиотека / пространство ProPresenter…",
+                            "Library / legacy workspace…",
+                            "Библиотека / рабочая область…",
                             ImportWorkspace,
                         ),
                         item("Media…", "Медиа…", ImportMedia),
@@ -292,12 +316,7 @@ fn menus() -> Vec<Item> {
                     ImportReport,
                 ),
                 separator(),
-                unavailable(
-                    "Print…",
-                    "Печать…",
-                    "A print layout and system print integration are not implemented",
-                    "Макет печати и системная печать пока не реализованы",
-                ),
+                shortcut("Print…", "Печать…", "Ctrl+P", Print),
             ],
         ),
         submenu(
@@ -477,6 +496,7 @@ fn menus() -> Vec<Item> {
                     ],
                 ),
                 item("Media bin", "Медиатека", MediaBin),
+                item("Always show menu bar", "Всегда показывать меню", MenuBar),
                 separator(),
                 item("Audio bin", "Аудиотека", AudioPanel),
                 item("Stage", "Сцена", StagePanel),
@@ -519,15 +539,10 @@ fn menus() -> Vec<Item> {
                     "The slide action palette is not implemented",
                     "Палитра действий слайда пока не реализована",
                 ),
+                item("Ekkya Content", "Контент Ekkya", ContentBrowser),
                 unavailable(
-                    "ProContent",
-                    "ProContent",
-                    "The online ProContent catalog is not connected; local media remains available",
-                    "Онлайн-каталог ProContent не подключён; доступны локальные медиа",
-                ),
-                unavailable(
-                    "ProPresenter Control…",
-                    "ProPresenter Control…",
+                    "Ekkya Studio Control…",
+                    "Управление Ekkya Studio…",
                     "Remote discovery and authentication are not implemented",
                     "Обнаружение и авторизация Remote пока не реализованы",
                 ),
@@ -576,41 +591,14 @@ fn menus() -> Vec<Item> {
                     ImportReport,
                 ),
                 separator(),
-                unavailable(
-                    "Contact support…",
-                    "Обратиться в поддержку…",
-                    "A product support service has not been configured",
-                    "Служба поддержки продукта не настроена",
-                ),
-                unavailable(
-                    "Knowledge base…",
-                    "База знаний…",
-                    "Product documentation is supplied with the source and Linux package",
-                    "Документация продукта входит в исходники и пакет Linux",
-                ),
-                unavailable(
-                    "Video tutorials…",
-                    "Видеоуроки…",
-                    "Product video tutorials are not available in this build",
-                    "Видеоуроки продукта не включены в эту сборку",
-                ),
-                unavailable(
-                    "Report issue / submit feedback…",
-                    "Сообщить о проблеме / отправить отзыв…",
-                    "An issue reporting destination has not been configured",
-                    "Адрес для отправки отчётов не настроен",
-                ),
-                unavailable(
-                    "What's new / release notes…",
-                    "Что нового / история версий…",
-                    "This development build has no published release feed",
-                    "У этой сборки нет опубликованной ленты выпусков",
-                ),
-                item(
-                    "About Presentation Studio…",
-                    "О Presentation Studio…",
-                    About,
-                ),
+                item("Ekkya Studio Support", "Поддержка Ekkya Studio", Support),
+                item("Knowledge Base", "База знаний", Guide),
+                item("All features ↗", "Все возможности ↗", FeatureCatalog),
+                item("Training Videos", "Обучающие видео", Training),
+                item("Report a Problem…", "Сообщить о проблеме…", ReportIssue),
+                item("Send Feedback…", "Отправить отзыв…", Feedback),
+                item("Release Notes", "Примечания к версии", ReleaseNotes),
+                item("About Ekkya Studio…", "О Ekkya Studio…", About),
             ],
         ),
     ]
@@ -622,16 +610,87 @@ struct MenuNavigation {
     forced_path: Vec<String>,
     query: String,
     focus_query: bool,
+    palette: bool,
+    open_index: Option<usize>,
     selected: usize,
 }
 const NAVIGATION: &str = "application-menu-navigation";
 #[derive(Clone)]
 enum Clipboard {
-    Slide(Slide),
-    Object(SlideObject),
+    Slides(Vec<Slide>),
+    Object(Box<SlideObject>),
 }
 const CLIPBOARD: &str = "application-object-clipboard";
 const TEXT_STYLE: &str = "application-text-style";
+
+fn menu_style(style: &mut egui::Style) {
+    egui::containers::menu::menu_style(style);
+    style.spacing.button_padding = Vec2::new(6., 2.);
+    style.spacing.item_spacing = Vec2::new(4., 1.);
+    style.spacing.interact_size.y = 22.;
+    style.visuals.widgets.hovered.weak_bg_fill = BLUE;
+    style.visuals.widgets.open.weak_bg_fill = BLUE;
+    style.visuals.widgets.active.weak_bg_fill = Color32::from_rgb(34, 85, 187);
+    style.visuals.override_text_color = Some(Color32::from_gray(236));
+    style.visuals.window_fill = Color32::from_rgb(57, 57, 60);
+}
+pub(crate) fn desktop_menu_style(ui: &mut egui::Ui) {
+    let style = ui.style_mut();
+    style.spacing.interact_size.y = 21.;
+    style.spacing.item_spacing.y = 1.;
+    style.spacing.button_padding = Vec2::new(5., 2.);
+    style.spacing.menu_margin = egui::Margin::symmetric(3, 2);
+    style.visuals.menu_corner_radius = egui::CornerRadius::ZERO;
+    style.visuals.window_fill = Color32::from_gray(109);
+    style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(86, 113, 142);
+    style.visuals.widgets.open.weak_bg_fill = Color32::from_rgb(86, 113, 142);
+    style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::ZERO;
+    style.visuals.widgets.open.corner_radius = egui::CornerRadius::ZERO;
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(12.));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(12.));
+}
+
+pub(crate) fn desktop_menu_divider(ui: &egui::Ui) {
+    let area = ui.min_rect();
+    let x = area.left() + 27.;
+    ui.painter().line_segment(
+        [egui::pos2(x, area.top()), egui::pos2(x, area.bottom())],
+        Stroke::new(1., Color32::from_gray(124)),
+    );
+}
+
+pub(crate) fn menu_frame_for(desktop: bool) -> egui::Frame {
+    if desktop {
+        return egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(4, 2))
+            .fill(Color32::from_gray(109))
+            .corner_radius(0.)
+            .stroke(Stroke::new(1., Color32::from_gray(76)))
+            .shadow(egui::epaint::Shadow {
+                offset: [2, 2],
+                blur: 7,
+                spread: 1,
+                color: Color32::from_black_alpha(100),
+            });
+    }
+
+    egui::Frame::new()
+        .inner_margin(5)
+        .fill(Color32::from_rgb(57, 57, 60))
+        .corner_radius(7.)
+        .stroke(Stroke::new(1., Color32::from_gray(91)))
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 4],
+            blur: 14,
+            spread: 1,
+            color: Color32::from_black_alpha(145),
+        })
+}
 
 impl App {
     pub(crate) fn open_application_menu(&mut self, ctx: &egui::Context, path: &str) {
@@ -664,6 +723,15 @@ impl App {
         });
     }
 
+    pub(super) fn toggle_application_menu(&mut self, ctx: &egui::Context) {
+        egui::Popup::close_all(ctx);
+        if self.ui_state.application_menu_open {
+            self.ui_state.application_menu_open = false;
+            ctx.data_mut(|d| d.remove::<MenuNavigation>(egui::Id::new(NAVIGATION)));
+        } else {
+            self.open_application_menu(ctx, "File");
+        }
+    }
     pub(crate) fn handle_application_shortcuts(&mut self, ctx: &egui::Context) {
         if self.capture_keymap_shortcut(ctx) {
             return;
@@ -673,21 +741,31 @@ impl App {
                 .unwrap_or_default()
         });
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F10)) {
+            egui::Popup::close_all(ctx);
             self.ui_state.application_menu_open = !self.ui_state.application_menu_open;
-            navigation.target = self.ui_state.application_menu_open.then_some(1);
-            navigation.forced_path.clear();
+            navigation = MenuNavigation {
+                target: self.ui_state.application_menu_open.then_some(1),
+                ..Default::default()
+            };
         }
+        let palette_key = if self.ui_state.desktop_layout {
+            egui::Key::K
+        } else {
+            egui::Key::P
+        };
         if ctx.input_mut(|input| {
             input.consume_key(
                 egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                egui::Key::P,
+                palette_key,
             )
         }) {
             self.ui_state.application_menu_open = true;
             egui::Popup::close_all(ctx);
-            navigation.query.clear();
-            navigation.focus_query = true;
-            navigation.target = None;
+            navigation = MenuNavigation {
+                palette: true,
+                focus_query: true,
+                ..Default::default()
+            };
         }
         for (key, target) in [
             (egui::Key::F, 1),
@@ -698,10 +776,17 @@ impl App {
             (egui::Key::W, 6),
             (egui::Key::H, 7),
         ] {
+            if (matches!(key, egui::Key::V | egui::Key::S) && self.ui_state.desktop_layout)
+                || ctx.input(|i| i.modifiers.shift || i.modifiers.command || i.modifiers.ctrl)
+            {
+                continue;
+            }
             if ctx.input_mut(|input| input.consume_key(egui::Modifiers::ALT, key)) {
                 self.ui_state.application_menu_open = true;
-                navigation.target = Some(target);
-                navigation.forced_path.clear();
+                navigation = MenuNavigation {
+                    target: Some(target),
+                    ..Default::default()
+                };
             }
         }
         if self.ui_state.application_menu_open
@@ -709,141 +794,591 @@ impl App {
         {
             if egui::Popup::is_any_open(ctx) {
                 egui::Popup::close_all(ctx);
+                navigation.forced_path.clear();
+                navigation.open_index = None;
             } else {
                 self.ui_state.application_menu_open = false;
+                navigation = Default::default();
             }
         }
         ctx.data_mut(|data| data.insert_temp(egui::Id::new(NAVIGATION), navigation));
         self.handle_mapped_shortcuts(ctx);
     }
 
-    pub(super) fn application_menu_window(&mut self, ctx: &egui::Context) {
+    pub(super) fn application_menu_window(&mut self, root: &mut egui::Ui) {
+        let context = root.ctx().clone();
+        let ctx = &context;
         self.application_menu_dialogs(ctx);
         self.keyboard_mapping_dialog(ctx);
-        if !self.ui_state.application_menu_open {
+        let desktop = self.ui_state.desktop_layout;
+        if !self.ui_state.application_menu_open && !self.ui_state.menu_pinned && !desktop {
             return;
         }
-        let mut open = true;
         let mut navigation = ctx.data_mut(|data| {
             data.get_temp::<MenuNavigation>(egui::Id::new(NAVIGATION))
                 .unwrap_or_default()
         });
-        egui::Window::new(self.tr("Application menu", "Меню приложения"))
-            .id(egui::Id::new("application-menu-window"))
-            .open(&mut open)
-            .default_pos(egui::pos2(12., 54.))
-            .default_width(760.)
-            .resizable(false)
-            .show(ctx, |ui| {
-                egui::MenuBar::new().ui(ui, |ui| {
-                    for (index, menu) in menus().iter().enumerate() {
-                        let Content::Submenu(children) = &menu.content else {
-                            continue;
-                        };
-                        let response = ui.button(self.tr(menu.english, menu.russian));
-                        let mut popup = egui::Popup::menu(&response);
-                        if navigation.target == Some(index) {
-                            popup = popup.open_memory(Some(true.into()));
-                            response.request_focus();
-                            navigation.target = None;
+        let mut open = true;
+        if !navigation.palette || self.ui_state.menu_pinned || desktop {
+            let mut showing = None;
+            let panel = egui::Panel::top("application-menu-window")
+                .exact_size(if desktop { 24. } else { 27. })
+                .show_separator_line(!desktop)
+                .frame(
+                    egui::Frame::new()
+                        .fill(if desktop {
+                            Color32::from_gray(66)
+                        } else {
+                            Color32::from_rgb(54, 54, 57)
+                        })
+                        .inner_margin(if desktop {
+                            egui::Margin::symmetric(0, 1)
+                        } else {
+                            egui::Margin::symmetric(6, 2)
+                        }),
+                )
+                .show(root, |ui| {
+                    if desktop && !cfg!(target_os = "macos") {
+                        let bar = ui.max_rect();
+                        let drag_area = egui::Rect::from_min_max(
+                            bar.min
+                                + Vec2::new(if self.mode == Mode::Edit { 680. } else { 485. }, 0.),
+                            bar.max - Vec2::new(174., 0.),
+                        );
+                        let drag = ui.interact(
+                            drag_area,
+                            ui.id().with("title-drag"),
+                            Sense::click_and_drag(),
+                        );
+                        if drag.drag_started_by(egui::PointerButton::Primary)
+                            && drag.is_pointer_button_down_on()
+                            && super::windows::primary_still_down()
+                        {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
-                        popup
-                            .show(|ui| self.draw_menu_items(ui, children, &navigation.forced_path));
-                        if index == 3 && self.mode == Mode::Edit {
-                            ui.menu_button(self.tr("Insert", "Вставка"), |ui| {
-                                self.editor_insert_menu(ui)
-                            });
-                            ui.menu_button(self.tr("Arrange", "Расположение"), |ui| {
-                                self.editor_arrange_menu(ui)
-                            });
+                        let large = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                        if drag.double_clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!large));
+                        }
+                        if bar.width() > 1400. || self.mode != Mode::Edit {
+                            ui.painter().text(
+                                bar.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "Ekkya Studio",
+                                egui::FontId::proportional(13.5),
+                                Color32::from_gray(225),
+                            );
+                        }
+                        for (i, (en, ru)) in [
+                            ("Close", "Закрыть"),
+                            ("Restore / maximize", "Развернуть или восстановить"),
+                            ("Minimize", "Свернуть"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let center = bar.right_center() - Vec2::new(17. + i as f32 * 56., 0.);
+                            let rect = egui::Rect::from_center_size(center, Vec2::new(54., 24.))
+                                .intersect(bar);
+                            let r = ui
+                                .interact(rect, ui.id().with(("window-button", i)), Sense::click())
+                                .on_hover_text(self.tr(en, ru));
+                            if r.hovered() {
+                                ui.painter().rect_filled(
+                                    rect,
+                                    0.,
+                                    if i == 0 {
+                                        Color32::from_rgb(201, 45, 50)
+                                    } else {
+                                        Color32::from_gray(89)
+                                    },
+                                );
+                            }
+                            let stroke = Stroke::new(1., Color32::from_gray(214));
+                            let line = |a, b, c, d| {
+                                ui.painter().line_segment(
+                                    [center + Vec2::new(a, b), center + Vec2::new(c, d)],
+                                    stroke,
+                                );
+                            };
+                            match i {
+                                0 => {
+                                    line(-4., -4., 4., 4.);
+                                    line(-4., 4., 4., -4.);
+                                }
+                                1 => {
+                                    if large {
+                                        ui.painter().rect_stroke(
+                                            egui::Rect::from_center_size(
+                                                center + Vec2::new(1., -1.),
+                                                Vec2::splat(8.),
+                                            ),
+                                            0.,
+                                            stroke,
+                                            egui::StrokeKind::Inside,
+                                        );
+                                    }
+                                    ui.painter().rect(
+                                        egui::Rect::from_center_size(
+                                            center - Vec2::new(1., -1.),
+                                            Vec2::splat(8.),
+                                        ),
+                                        0.,
+                                        Color32::from_gray(66),
+                                        stroke,
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                _ => line(-5., 1., 5., 1.),
+                            }
+                            if r.clicked() {
+                                ctx.send_viewport_cmd(match i {
+                                    0 => egui::ViewportCommand::Close,
+                                    1 => egui::ViewportCommand::Maximized(!large),
+                                    _ => egui::ViewportCommand::Minimized(true),
+                                });
+                            }
                         }
                     }
+                    ui.spacing_mut().item_spacing = Vec2::new(if desktop { 0. } else { 2. }, 0.);
+                    ui.spacing_mut().interact_size.y = if desktop { 20. } else { 23. };
+                    egui::MenuBar::new().ui(ui, |ui| {
+                        ui.spacing_mut().button_padding =
+                            Vec2::new(if desktop { 6. } else { 8. }, if desktop { 1. } else { 2. });
+                        let entries = if desktop {
+                            desktop::menu_bar()
+                        } else {
+                            menus()
+                        };
+                        for (index, menu) in entries.iter().enumerate() {
+                            let Content::Submenu(children) = &menu.content else {
+                                continue;
+                            };
+                            let text = self.tr(menu.english, menu.russian);
+                            let label = if index == 0 && !desktop {
+                                RichText::new(text).font(egui::FontId::new(
+                                    12.5,
+                                    egui::FontFamily::Name("studio-ui-bold".into()),
+                                ))
+                            } else {
+                                RichText::new(text).size(if desktop { 12. } else { 12.5 })
+                            };
+                            let response = ui.add(
+                                egui::Button::new(label)
+                                    .corner_radius(if desktop { 0. } else { 4. })
+                                    .selected(navigation.open_index == Some(index)),
+                            );
+                            let mut popup = egui::Popup::menu(&response)
+                                .frame(menu_frame_for(self.ui_state.desktop_layout))
+                                .style(menu_style);
+                            if navigation.target == Some(index)
+                                || (navigation.open_index.is_some()
+                                    && navigation.open_index != Some(index)
+                                    && response.hovered()
+                                    && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO))
+                            {
+                                if navigation.target != Some(index) {
+                                    navigation.forced_path.clear();
+                                }
+                                popup = popup.open_memory(Some(true.into()));
+                                navigation.target = None;
+                            }
+                            if response.clicked() {
+                                navigation.forced_path.clear();
+                            }
+                            if popup
+                                .show(|ui| {
+                                    self.draw_menu_items(ui, children, &navigation.forced_path)
+                                })
+                                .is_some()
+                            {
+                                showing = Some(index);
+                            }
+                            if desktop && index == 4 && self.ui_state.views.calendar {
+                                ui.menu_button(self.tr("Calendar", "Календарь"), |ui| {
+                                    if ui.button(self.tr("New event…", "Новое событие…")).clicked()
+                                    {
+                                        self.ui_state.views.new_event = true;
+                                        ui.close();
+                                    }
+                                    if ui.button(self.tr("Close", "Закрыть")).clicked() {
+                                        self.ui_state.views.calendar = false;
+                                        ui.close();
+                                    }
+                                });
+                            }
+                            if index == 3
+                                && (self.mode == Mode::Edit
+                                    || self.show_stage_editor
+                                    || desktop && self.mode == Mode::Reflow)
+                            {
+                                if desktop {
+                                    let title =
+                                        if self.mode == Mode::Reflow && !self.show_stage_editor {
+                                            self.tr("Reflow", "Разбивка")
+                                        } else {
+                                            self.tr("Editor", "Редактор")
+                                        };
+                                    let hit = ui.add(
+                                        egui::Button::new(RichText::new(title).size(12.))
+                                            .corner_radius(0.),
+                                    );
+                                    egui::Popup::menu(&hit)
+                                        .frame(menu_frame_for(true))
+                                        .show(|ui| self.desktop_editor_menu(ui));
+                                } else {
+                                    ui.menu_button(self.tr("Insert", "Вставка"), |ui| {
+                                        self.editor_insert_menu(ui)
+                                    });
+                                    ui.menu_button(
+                                        self.tr("Arrange", "Расположение"),
+                                        |ui| self.editor_arrange_menu(ui),
+                                    );
+                                }
+                            }
+                        }
+                        if desktop {
+                            return;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if Icon::Search
+                                .button(
+                                    ui,
+                                    self.tr(
+                                        "Find command · Ctrl+Shift+P",
+                                        "Поиск команды · Ctrl+Shift+P",
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                navigation = MenuNavigation {
+                                    palette: true,
+                                    focus_query: true,
+                                    ..Default::default()
+                                };
+                                self.ui_state.application_menu_open = true;
+                                egui::Popup::close_all(ctx);
+                            }
+                            if ui
+                                .button(self.tr(
+                                    if self.ui_state.menu_pinned {
+                                        "Unpin"
+                                    } else {
+                                        "Pin"
+                                    },
+                                    if self.ui_state.menu_pinned {
+                                        "Открепить"
+                                    } else {
+                                        "Закрепить"
+                                    },
+                                ))
+                                .clicked()
+                            {
+                                self.ui_state.menu_pinned = !self.ui_state.menu_pinned;
+                                self.ui_state.application_menu_open = false;
+                                egui::Popup::close_all(ctx);
+                            }
+                        });
+                    });
                 });
-                ui.separator();
-                let palette_enter = !navigation.query.trim().is_empty()
-                    && ui.input_mut(|input| {
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                    });
-                let palette_down = !navigation.query.trim().is_empty()
-                    && ui.input_mut(|input| {
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
-                    });
-                let palette_up = !navigation.query.trim().is_empty()
-                    && ui.input_mut(|input| {
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
-                    });
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut navigation.query)
-                        .id(egui::Id::new("application-command-search"))
-                        .hint_text(self.tr(
-                            "Find a command…   Ctrl+Shift+P",
-                            "Найти команду…   Ctrl+Shift+P",
-                        ))
-                        .desired_width(f32::INFINITY),
-                );
-                if navigation.focus_query {
-                    response.request_focus();
-                    navigation.focus_query = false;
+            if desktop && showing.is_some() && egui::Popup::is_any_open(ctx) {
+                self.ui_state.application_menu_open = true;
+            }
+            if !navigation.palette {
+                if !egui::Popup::is_any_open(ctx)
+                    && panel.response.clicked_elsewhere()
+                    && ctx.input(|i| {
+                        i.pointer
+                            .interact_pos()
+                            .is_some_and(|p| p.y > panel.response.rect.bottom())
+                    })
+                {
+                    self.ui_state.application_menu_open = false;
                 }
-                if response.changed() {
-                    navigation.selected = 0;
+                if desktop && showing.is_none() && navigation.open_index.is_some() {
+                    self.ui_state.application_menu_open = false;
                 }
-                if navigation.query.trim().is_empty() {
-                    ui.small(self.tr(
-                        "Alt+F/E/P/S/V/W/H · Tab to move · Enter to open · Esc to close",
-                        "Alt+F/E/P/S/V/W/H · Tab — переход · Enter — открыть · Esc — закрыть",
-                    ));
+                navigation.open_index = if egui::Popup::is_any_open(ctx) {
+                    showing
                 } else {
-                    self.command_results(
-                        ui,
-                        &mut navigation,
-                        palette_enter,
-                        palette_down,
-                        palette_up,
+                    None
+                };
+            }
+        }
+        if navigation.palette && self.ui_state.application_menu_open {
+            egui::Window::new(self.tr("Find command", "Поиск команды"))
+                .id(egui::Id::new("command-palette-window"))
+                .open(&mut open)
+                .default_pos(egui::pos2(
+                    (ctx.content_rect().width() - 610.).max(0.) * 0.5,
+                    74.,
+                ))
+                .default_width(610.)
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    let palette_enter = !navigation.query.trim().is_empty()
+                        && ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                        });
+                    let palette_down = !navigation.query.trim().is_empty()
+                        && ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                        });
+                    let palette_up = !navigation.query.trim().is_empty()
+                        && ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+                        });
+                    let response = ui.add(
+                        egui::TextEdit::singleline(&mut navigation.query)
+                            .id(egui::Id::new("application-command-search"))
+                            .hint_text(if desktop {
+                                self.tr(
+                                    "Find a command…   Ctrl+Shift+K",
+                                    "Найти команду…   Ctrl+Shift+K",
+                                )
+                            } else {
+                                self.tr(
+                                    "Find a command…   Ctrl+Shift+P",
+                                    "Найти команду…   Ctrl+Shift+P",
+                                )
+                            })
+                            .desired_width(f32::INFINITY),
                     );
-                }
-            });
-        self.ui_state.application_menu_open &= open;
+                    if navigation.focus_query {
+                        response.request_focus();
+                        navigation.focus_query = false;
+                    }
+                    if response.changed() {
+                        navigation.selected = 0;
+                    }
+                    if navigation.query.trim().is_empty() {
+                        ui.small(self.tr(
+                            "Type a command name · ↑ ↓ to select · Enter to run",
+                            "Введите название команды · ↑ ↓ для выбора · Enter для запуска",
+                        ));
+                    } else {
+                        self.command_results(
+                            ui,
+                            &mut navigation,
+                            palette_enter,
+                            palette_down,
+                            palette_up,
+                        );
+                    }
+                });
+        }
+        if !open {
+            self.ui_state.application_menu_open = false;
+        }
+        if !self.ui_state.application_menu_open {
+            navigation = MenuNavigation::default();
+        }
         ctx.data_mut(|data| data.insert_temp(egui::Id::new(NAVIGATION), navigation));
     }
 
     fn draw_menu_items(&mut self, ui: &mut egui::Ui, items: &[Item], forced: &[String]) {
-        ui.set_min_width(245.);
+        menu_style(ui.style_mut());
+        if self.ui_state.desktop_layout {
+            desktop_menu_style(ui);
+        }
+        let preferences = items
+            .first()
+            .is_some_and(|entry| entry.english == "Account");
+        if self.ui_state.desktop_layout {
+            let first = items.first().map_or("", |e| e.english);
+            ui.set_min_width(match first {
+                "About Ekkya Studio" => 272.,
+                "Restore" => 193.,
+                "Ekkya Studio Support" => 267.,
+                "Show" => 306.,
+                "Grid View" => 178.,
+                "Account" => 150.,
+                "New Presentation" => 235.,
+                "File…" => 345.,
+                "Presentation…" => 206.,
+                "Undo" => 272.,
+                "Copy" => 278.,
+                "Paste" => 315.,
+                "New Slide" => 388.,
+                "Audience" => 322.,
+                "Clear All" => 207.,
+                _ => 263.,
+            });
+        } else {
+            ui.set_min_width(if preferences { 151. } else { 263. });
+        }
+        let indent = if self.ui_state.desktop_layout {
+            "         "
+        } else {
+            "      "
+        };
         for entry in items {
-            let label = self.tr(entry.english, entry.russian);
+            let mut label = self.tr(entry.english, entry.russian).to_string();
+            if entry.english == "Start Capture" {
+                label = self.capture_button_text().into();
+            }
+            if self.ui_state.desktop_layout {
+                if entry.english == "Active look" {
+                    label = format!("{label} {}", self.active_look_title());
+                }
+                if entry.english == "Stage screen" {
+                    label = format!("{label} {}", self.active_stage_title());
+                }
+                if matches!(entry.english, "Audience" | "Stage")
+                    && matches!(entry.content, Content::Unavailable(..))
+                {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("       {label}"))
+                                .italics()
+                                .strong()
+                                .color(Color32::from_gray(202)),
+                        )
+                        .selectable(false),
+                    );
+                    continue;
+                }
+                if let Content::Action(action @ (Action::Audience | Action::Stage)) = entry.content
+                    && self.menu_action_checked(action)
+                {
+                    label = self.tr("Disable", "Выключить").into();
+                }
+            }
             match &entry.content {
                 Content::Separator => {
-                    ui.separator();
+                    if self.ui_state.desktop_layout {
+                        let start = ui.cursor().top();
+                        let rect = ui.min_rect();
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(rect.left() + 27., start),
+                                egui::pos2(rect.right(), start),
+                            ],
+                            Stroke::new(1., Color32::from_gray(124)),
+                        );
+                        ui.add_space(1.);
+                    } else {
+                        ui.separator();
+                    }
                 }
                 Content::Submenu(children) => {
+                    let label = if entry.shortcut.is_empty() {
+                        format!("{indent}{label}")
+                    } else {
+                        format!(
+                            "{indent}{label}                             {}",
+                            platform_shortcut(entry.shortcut)
+                        )
+                    };
                     if forced.first().is_some_and(|name| {
                         entry.english.eq_ignore_ascii_case(name) || entry.russian == name
                     }) {
-                        let response = ui.button(egui::RichText::new(label));
+                        let response = ui
+                            .add(egui::Button::new(label).right_text(Icon::ChevronRight.text(13.)));
                         egui::Popup::from_response(&response)
                             .kind(egui::PopupKind::Menu)
                             .align(egui::RectAlign::RIGHT_START)
-                            .show(|ui| self.draw_menu_items(ui, children, &forced[1..]));
+                            .frame(menu_frame_for(self.ui_state.desktop_layout))
+                            .style(menu_style)
+                            .layout(egui::Layout::top_down_justified(egui::Align::Min))
+                            .show(|ui| {
+                                self.draw_submenu(ui, entry.english, children, &forced[1..])
+                            });
                     } else {
-                        ui.menu_button(label, |ui| self.draw_menu_items(ui, children, &[]));
+                        ui.menu_button(label, |ui| {
+                            self.draw_submenu(ui, entry.english, children, &[])
+                        });
                     }
                 }
                 Content::Unavailable(en, ru) => {
-                    ui.add_enabled(false, egui::Button::new(label))
-                        .on_disabled_hover_text(self.tr(en, ru));
+                    ui.add_enabled(
+                        false,
+                        egui::Button::new(format!("{indent}{label}")).right_text(entry.shortcut),
+                    )
+                    .on_disabled_hover_text(self.tr(en, ru));
                 }
                 Content::Action(action) => {
                     let enabled = self.menu_action_enabled(ui.ctx(), *action);
-                    let checked = self.menu_action_checked(*action);
-                    let label = if checked {
+                    let desktop = self.ui_state.desktop_layout;
+                    let checked = self.menu_action_checked(*action)
+                        && (!desktop
+                            || matches!(
+                                action,
+                                Action::ContinuousPlaylist
+                                    | Action::StageOnly
+                                    | Action::Grid
+                                    | Action::Easy
+                                    | Action::Table
+                            ));
+                    let label = if checked && !desktop {
                         format!("✓  {label}")
                     } else {
-                        label.to_owned()
+                        format!("{indent}{label}")
                     };
-                    let button = egui::Button::new(label)
-                        .selected(checked)
-                        .right_text(self.menu_shortcut_label(ui.ctx(), *action, entry.shortcut));
+                    let shortcut = if preferences || (desktop && *action == Action::NewPlaylist) {
+                        String::new()
+                    } else {
+                        self.menu_shortcut_label(ui.ctx(), *action, entry.shortcut)
+                    };
+                    let key_style = egui::FontId::proportional(12.);
+                    let key_color = Color32::from_gray(if enabled { 202 } else { 177 });
+                    let key_column = if items
+                        .first()
+                        .is_some_and(|item| item.english == "Ekkya Studio Support")
+                    {
+                        53.
+                    } else {
+                        106.
+                    };
+                    let align_key = desktop
+                        && !shortcut.is_empty()
+                        && ui
+                            .painter()
+                            .layout_no_wrap(label.clone(), key_style.clone(), Color32::WHITE)
+                            .size()
+                            .x
+                            + key_column
+                            + 10.
+                            < ui.available_width()
+                        && ui
+                            .painter()
+                            .layout_no_wrap(shortcut.clone(), key_style.clone(), key_color)
+                            .size()
+                            .x
+                            <= key_column - 4.;
+                    let mut button =
+                        egui::Button::new(label).corner_radius(if desktop { 0. } else { 4. });
+                    if !align_key {
+                        button = button.right_text(shortcut.clone());
+                    }
                     let response = ui.add_enabled(enabled, button);
+                    if align_key {
+                        ui.painter().text(
+                            response.rect.right_center() - Vec2::new(key_column, 0.),
+                            egui::Align2::LEFT_CENTER,
+                            shortcut,
+                            key_style,
+                            key_color,
+                        );
+                    }
+                    if checked && desktop {
+                        let check = egui::Rect::from_min_size(
+                            response.rect.min,
+                            Vec2::splat(response.rect.height()),
+                        );
+                        ui.painter()
+                            .rect_filled(check, 0., Color32::from_rgb(49, 110, 172));
+                        let m = check.center();
+                        ui.painter().line_segment(
+                            [m + Vec2::new(-4., 0.), m + Vec2::new(-1., 3.)],
+                            Stroke::new(1.8, Color32::WHITE),
+                        );
+                        ui.painter().line_segment(
+                            [m + Vec2::new(-1., 3.), m + Vec2::new(5., -4.)],
+                            Stroke::new(1.8, Color32::WHITE),
+                        );
+                    }
                     #[cfg(test)]
                     ui.ctx().data_mut(|data| {
                         data.insert_temp(
@@ -852,12 +1387,19 @@ impl App {
                         );
                     });
                     if response.clicked() {
-                        self.execute_menu_action(ui.ctx(), *action);
+                        if preferences && *action == Action::Settings {
+                            self.open_settings_page(settings::SettingsPage::General);
+                        } else {
+                            self.execute_menu_action(ui.ctx(), *action);
+                        }
                         self.ui_state.application_menu_open = false;
                         ui.close();
                     }
                 }
             }
+        }
+        if self.ui_state.desktop_layout {
+            desktop_menu_divider(ui);
         }
     }
 
@@ -895,6 +1437,9 @@ impl App {
                             .selected(index == navigation.selected)
                             .right_text(self.menu_shortcut_label(ui.ctx(), action, entry.shortcut)),
                     );
+                    if index == navigation.selected && (up || down) {
+                        response.scroll_to_me(None);
+                    }
                     if index == navigation.selected && enter && enabled || response.clicked() {
                         self.execute_menu_action(ui.ctx(), action);
                         self.ui_state.application_menu_open = false;
@@ -903,8 +1448,14 @@ impl App {
             });
     }
 
-    fn menu_action_enabled(&self, ctx: &egui::Context, action: Action) -> bool {
+    pub(crate) fn menu_action_enabled(&self, ctx: &egui::Context, action: Action) -> bool {
         use Action::*;
+        if let Some(enabled) = self.stage_menu_action_enabled(ctx, action) {
+            return enabled;
+        }
+        if let Some(enabled) = self.media_menu_action_enabled(action) {
+            return enabled;
+        }
         let slide = self.slide().is_some();
         let object = self.mode == Mode::Edit
             && self
@@ -912,10 +1463,38 @@ impl App {
                 .and_then(|index| self.slide()?.objects.get(index))
                 .is_some();
         let deletable = object
-            || self
-                .selected()
-                .is_some_and(|presentation| presentation.slides.len() > 1);
+            || (self.mode == Mode::Show
+                && self
+                    .selected()
+                    .is_some_and(|p| self.selected_slide_indices().len() < p.slides.len()));
         match action {
+            MenuBar => !self.ui_state.desktop_layout,
+            Edit | Reflow if self.ui_state.desktop_layout => slide,
+            Bible => self.workspace.settings.church_tools,
+            MatchStyle => self.selected_text().is_some() && self.clipboard_text(ctx).is_some(),
+            NextBackground | PreviousBackground => {
+                self.client.connected()
+                    && self
+                        .background_step(if action == NextBackground { 1 } else { -1 })
+                        .is_some()
+            }
+            ShowAnnouncement => self
+                .client
+                .snapshot()
+                .state
+                .overlays
+                .get(&Layer::Announcements)
+                .is_some_and(|v| !v.is_empty()),
+            StageOnly => self.client.connected(),
+            Print | ExportSlides => slide,
+            ExportPlaylist => {
+                matches!(&self.ui_state.library_scope,LibraryScope::Playlist(id)if self.workspace.playlists.iter().any(|p|&p.id==id))
+            }
+            CaptureToggle => self.can_toggle_capture(),
+            Maximize => !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
+            Restore => ctx.input(|i| {
+                i.viewport().maximized.unwrap_or(false) || i.viewport().minimized.unwrap_or(false)
+            }),
             Undo => !self.undo.is_empty(),
             Redo => !self.redo.is_empty(),
             Delete => slide && deletable,
@@ -925,7 +1504,6 @@ impl App {
             | ExportPresentation
             | ExportText
             | ExportPng
-            | Take
             | NewSlide
             | Themes
             | Arrangements
@@ -963,15 +1541,24 @@ impl App {
                         })
                         .is_some()
             }
-            Deselect => self.selected_object.is_some(),
-            SelectAll => {
-                self.mode == Mode::Edit
-                    && self.slide().is_some_and(|slide| !slide.objects.is_empty())
+            Deselect => {
+                self.selected_object.is_some()
+                    || self
+                        .selected()
+                        .is_some_and(|p| self.ui_state.slide_selection.active(&p.id))
             }
+            SelectAll => match self.mode {
+                Mode::Edit => self.slide().is_some_and(|slide| !slide.objects.is_empty()),
+                Mode::Show => slide,
+                Mode::Reflow => false,
+            },
             NewSection => {
                 matches!(&self.ui_state.library_scope, LibraryScope::Playlist(id) if self.workspace.playlists.iter().any(|playlist| &playlist.id == id))
             }
-            Next | Previous => !self.play_order().is_empty(),
+            Take if self.show_bible => self.can_take_bible(),
+            Next | Previous if self.show_bible => !self.bible_results.is_empty(),
+            Take => slide && self.client.connected(),
+            Next | Previous => self.client.connected() && !self.play_order().is_empty(),
             ShowLive => self.client.snapshot().state.current.is_some(),
             Reveal => self.selected().is_some(),
             Save => self.storage_error.is_none() && self.store.is_some(),
@@ -982,6 +1569,9 @@ impl App {
         }
     }
 
+    pub(crate) fn clear_shortcut(&self, ctx: &egui::Context) -> String {
+        self.menu_shortcut_label(ctx, Action::ClearGroup, "F1")
+    }
     fn menu_action_checked(&self, action: Action) -> bool {
         use Action::*;
         match action {
@@ -992,6 +1582,8 @@ impl App {
             Easy => self.ui_state.grid_mode == GridMode::Easy,
             Table => self.ui_state.grid_mode == GridMode::Table,
             MediaBin => self.ui_state.media_visible,
+            MenuBar => self.ui_state.menu_pinned,
+            StageOnly => self.client.snapshot().state.stage_only,
             ContinuousPlaylist => self.ui_state.continuous_playlist,
             AudioPanel => self.ui_state.show_control == ShowControl::Audio,
             StagePanel => self.ui_state.show_control == ShowControl::Stage,
@@ -1016,7 +1608,7 @@ impl App {
         }
     }
 
-    fn selected_text(&self) -> Option<&presenter_core::RichText> {
+    pub(crate) fn selected_text(&self) -> Option<&presenter_core::RichText> {
         let slide = self.slide()?;
         let object = self
             .selected_object
@@ -1034,30 +1626,111 @@ impl App {
         }
     }
 
-    fn execute_menu_action(&mut self, ctx: &egui::Context, action: Action) {
+    pub(crate) fn execute_menu_action(&mut self, ctx: &egui::Context, action: Action) {
         use Action::*;
+        if let Some(enabled) = self.stage_menu_action_enabled(ctx, action) {
+            if enabled {
+                self.stage_editor_action(ctx, action);
+            }
+            return;
+        }
+        if let Some(enabled) = self.media_menu_action_enabled(action) {
+            if enabled {
+                self.execute_media_menu_action(action);
+            }
+            return;
+        }
         if !self.menu_action_enabled(ctx, action) {
             return;
         }
         match action {
-            About => self.ui_state.about_open = true,
-            Settings => self.show_settings = true,
+            About => {
+                self.ui_state.about_open = true;
+                self.ui_state.activate_tool = Some("about");
+            }
+            Settings => self.open_preferences_window(),
+            SettingsSection(page) => self.open_settings_page(page),
+            CheckUpdates => self.open_update_window(),
             KeyboardMappings => self.open_keyboard_mapping_editor(ctx),
             TestPatterns => self.open_test_patterns(),
             Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            NewPresentation => self.add_presentation(),
-            NewPlaylist => {
-                self.checkpoint();
-                let id = new_id();
-                self.workspace.playlists.push(Playlist {
-                    id: id.clone(),
-                    name: self.tr("New playlist", "Новый плейлист").into(),
-                    presentation_ids: vec![],
-                    sections: vec![],
-                });
-                self.ui_state.library_scope = LibraryScope::Playlist(id);
-                self.ui_state.library_occurrence = None;
+            NewPresentation => self.begin_presentation(),
+            NewLibrary => self.library_create_library(),
+            NewPlaylist => self.library_create_playlist(),
+            ImportClipboard => {
+                self.ui_state.clipboard_import = Some(String::new());
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
+            ImportPpt | ImportPptImages => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("PowerPoint", &["pptx"])
+                    .pick_file()
+                {
+                    if action == ImportPptImages {
+                        self.import_pptx_images(&path);
+                    } else {
+                        self.import_powerpoint(&path);
+                    }
+                }
+            }
+            ExportSlides if self.ui_state.desktop_layout => self.start_export_images(),
+            ExportPlaylist | ExportThemes | ExportLegacy | ExportSlides => {
+                self.file_menu_export(action)
+            }
+            MatchStyle => self.paste_matching_style(ctx),
+            NextBackground | PreviousBackground => {
+                if let Some(asset) =
+                    self.background_step(if action == NextBackground { 1 } else { -1 })
+                {
+                    self.take_media(&asset);
+                }
+            }
+            StageOnly => self.client.command(Command::SetStageOnly {
+                enabled: !self.client.snapshot().state.stage_only,
+            }),
+            Timecode => {
+                self.ui_state.views.timecode = true;
+                self.ui_state.activate_tool = Some("timecode");
+            }
+            Calendar => {
+                self.ui_state.views.calendar = true;
+                self.ui_state.activate_tool = Some("calendar");
+            }
+            Planning => self.ui_state.views.planning = true,
+            CuePalette => self.ui_state.views.actions = true,
+            ContentBrowser => {
+                self.ui_state.media_visible = true;
+                self.media_ui.source = media::MediaSource::Catalog;
+            }
+            FeatureCatalog => {
+                if open::that_detached(crate::online::FEATURES).is_err() {
+                    self.notify(
+                        self.tr(
+                            "Could not open the feature catalog.",
+                            "Не удалось открыть каталог возможностей.",
+                        )
+                        .into(),
+                        true,
+                    );
+                }
+            }
+            Samples => self.add_sample_content(),
+            FindPointer => self.ui_state.views.pointer = Some(std::time::Instant::now()),
+            Support | Guide | Status | ReportIssue | Feedback | WhatsNew | ReleaseNotes
+            | Training => {
+                self.ui_state.views.help = Some(match action {
+                    Support => 0,
+                    Guide => 1,
+                    Status => 2,
+                    ReportIssue => 3,
+                    Feedback => 4,
+                    WhatsNew => 5,
+                    Training => 7,
+                    _ => 6,
+                })
+            }
+            CaptureSettings => self.open_capture_settings(),
+            CaptureToggle => self.toggle_capture(ctx),
             NewSection => {
                 if let LibraryScope::Playlist(id) = &self.ui_state.library_scope {
                     let id = id.clone();
@@ -1078,7 +1751,7 @@ impl App {
             ImportText => self.import_text_dialog(),
             OpenBundle => {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Presentation Studio", &["presenter"])
+                    .add_filter("Ekkya Studio", &["presenter"])
                     .pick_file()
                 {
                     self.open_bundle(path);
@@ -1086,6 +1759,7 @@ impl App {
             }
             ExportPresentation | ExportTheme => self.export(),
             ExportBundle => self.export_native_bundle(),
+            Print => self.ui_state.views.print.open = true,
             ExportPng => self.export_png(),
             SaveBundle => self.save_bundle(),
             ExportText => {
@@ -1138,13 +1812,24 @@ impl App {
                         crate::editor::commands::ObjectAction::Duplicate,
                         ctx,
                     );
+                } else if self.mode == Mode::Show {
+                    self.insert_slide_copies(self.selected_slides());
                 } else {
                     self.duplicate_slide(self.selected_slide);
                 }
             }
             Delete => self.menu_delete(ctx),
-            Deselect => self.selected_object = None,
-            SelectAll => self.editor_select_all(ctx),
+            Deselect => {
+                self.selected_object = None;
+                self.ui_state.slide_selection.clear();
+            }
+            SelectAll => {
+                if self.mode == Mode::Edit {
+                    self.editor_select_all(ctx);
+                } else {
+                    self.select_all_slides();
+                }
+            }
             CopyStyle => {
                 if let Some(text) = self.selected_text() {
                     ctx.data_mut(|data| data.insert_temp(egui::Id::new(TEXT_STYLE), text.clone()));
@@ -1176,40 +1861,43 @@ impl App {
                     }
                 }
             }
+            Find if self.show_bible => self.ui_state.bible_view.focus_keyword(),
             Find => {
                 self.ui_state.search_open = true;
+                self.ui_state.search_focus = true;
+                self.ui_state.activate_tool = Some("search");
             }
+            Take if self.show_bible => self.bible_command(None),
+            Next | Previous if self.show_bible => self.bible_command(Some(action == Next)),
             Take => self.take(self.selected_slide),
             Next => self.next(1),
             Previous => self.next(-1),
             ClearAll => self.client.command(Command::Clear { layer: None }),
             Clear(layer) => self.client.command(Command::Clear { layer: Some(layer) }),
-            ClearAudio => {
-                if self
-                    .client
-                    .snapshot()
-                    .state
-                    .media
-                    .as_ref()
-                    .is_some_and(|media| media.kind == MediaKind::Audio)
-                {
-                    self.client.command(Command::Clear {
-                        layer: Some(Layer::Media),
-                    });
+            ClearAudio => self.client.command(Command::ClearAudio),
+            ClearGroup if self.ui_state.desktop_layout => {
+                self.ui_state.remember_group();
+                if let Some(g) = self.ui_state.clear_groups.first() {
+                    self.client.command(g.command());
                 }
             }
-            ClearGroup => {
-                for layer in self.ui_state.clear_group_layers.clone() {
-                    self.client.command(Command::Clear { layer: Some(layer) });
-                }
-            }
+            ClearGroup => self.clear_selected_layers(),
             ClearGroupSettings => {
                 ctx.data_mut(|data| {
                     data.insert_temp(egui::Id::new("clear-group-menu-settings"), true)
                 });
             }
-            ShowLive => {
-                if let Some(slide) = self.client.snapshot().state.current
+            ShowLive | ShowAnnouncement => {
+                let live = self.client.snapshot().state;
+                let slide = if action == ShowLive {
+                    live.current
+                } else {
+                    live.overlays
+                        .get(&Layer::Announcements)
+                        .and_then(|v| v.first())
+                        .cloned()
+                };
+                if let Some(slide) = slide
                     && let Some((presentation, selected)) =
                         self.workspace.presentations.iter().enumerate().find_map(
                             |(index, presentation)| {
@@ -1221,41 +1909,45 @@ impl App {
                             },
                         )
                 {
-                    self.selected_presentation = presentation;
+                    self.select_document(presentation);
                     self.selected_slide = selected;
+                    self.reveal_current_library();
+                    self.ui_state.grid_reveal_slide = Some(slide.id);
                     self.mode = Mode::Show;
                 }
             }
-            Reveal => {
-                self.ui_state.library_scope = LibraryScope::All;
-                self.ui_state.library_occurrence = None;
-                self.search.clear();
-            }
+            Reveal => self.reveal_current_library(),
             Arrangements => self.show_arrangements = true,
             Themes => self.show_theme_picker = true,
             ThemeEditor => self.open_theme_editor(),
             PropsEditor => self.open_overlay_editor(Layer::Props),
+            MaskEditor if self.ui_state.desktop_layout => self.open_studio_overlay("Mask"),
             MaskEditor => self.open_overlay_editor(Layer::Mask),
             AnnouncementEditor => self.open_overlay_editor(Layer::Announcements),
             Properties => self.open_presentation_properties(self.selected_presentation),
             DuplicatePresentation => self.duplicate_presentation(self.selected_presentation),
             TextTools => self.ui_state.text_tools_open = true,
-            Show | Edit | Reflow => {
-                self.mode = match action {
+            Show | Edit | Reflow => self.switch_main_mode(
+                ctx,
+                match action {
                     Edit => Mode::Edit,
                     Reflow => Mode::Reflow,
                     _ => Mode::Show,
-                };
-                self.reflow_draft = None;
-            }
-            Bible => self.show_bible = true,
+                },
+            ),
+            Bible => self.open_bible_view(ctx),
             StageEditor => self.show_stage_editor = true,
             Automation => self.show_automation = true,
-            Looks => self.ui_state.looks_open = true,
-            Screens => self.show_screens = true,
+            Looks => self.open_audience_looks(),
+            Screens => self.open_screen_configuration(),
             Audience => self.toggle_output(ScreenRole::Audience),
             Stage => self.toggle_output(ScreenRole::Stage),
             MediaBin => self.ui_state.media_visible = !self.ui_state.media_visible,
+            MenuBar => {
+                if !self.ui_state.desktop_layout {
+                    self.ui_state.menu_pinned = !self.ui_state.menu_pinned;
+                }
+            }
             ContinuousPlaylist => {
                 self.ui_state.continuous_playlist = !self.ui_state.continuous_playlist
             }
@@ -1299,10 +1991,13 @@ impl App {
         else {
             return;
         };
+        self.import_text_path(&path);
+    }
+    pub(crate) fn import_text_path(&mut self, path: &std::path::Path) {
         let result = (|| -> Result<Presentation, String> {
             use std::io::Read;
             let mut bytes = Vec::new();
-            std::fs::File::open(&path)
+            std::fs::File::open(path)
                 .map_err(|error| error.to_string())?
                 .take(4 * 1024 * 1024 + 1)
                 .read_to_end(&mut bytes)
@@ -1319,12 +2014,13 @@ impl App {
                 )
                 .to_owned()
             })?;
-            presentation_from_text(
+            presentation_from_text_with_options(
                 text,
                 path.file_stem()
                     .and_then(|stem| stem.to_str())
                     .unwrap_or("Text"),
                 self.workspace.language == "ru",
+                &self.workspace.settings,
             )
         })();
         match result {
@@ -1337,10 +2033,7 @@ impl App {
                 }
                 self.checkpoint();
                 self.workspace.presentations.push(presentation);
-                self.selected_presentation = self.workspace.presentations.len() - 1;
-                self.selected_slide = 0;
-                self.selected_object = None;
-                self.features.playback_selection = None;
+                self.reveal_added_presentation(self.workspace.presentations.len() - 1, false);
                 self.status = self
                     .tr(
                         "Text imported; blank lines separate slides",
@@ -1353,39 +2046,12 @@ impl App {
     }
 
     fn application_menu_dialogs(&mut self, ctx: &egui::Context) {
-        let id = egui::Id::new("clear-group-menu-settings");
-        let mut open = ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
-        if open {
-            egui::Window::new(self.tr("Clear group", "Группа очистки"))
-                .id(id)
-                .open(&mut open)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label(self.tr(
-                        "Choose the layers cleared together.",
-                        "Выберите слои для одновременной очистки.",
-                    ));
-                    for layer in Layer::ALL {
-                        let mut selected = self.ui_state.clear_group_layers.contains(&layer);
-                        if ui
-                            .checkbox(
-                                &mut selected,
-                                layer_name(layer, self.workspace.language == "ru"),
-                            )
-                            .changed()
-                        {
-                            if selected {
-                                self.ui_state.clear_group_layers.push(layer);
-                            } else {
-                                self.ui_state
-                                    .clear_group_layers
-                                    .retain(|candidate| *candidate != layer);
-                            }
-                        }
-                    }
-                });
-            ctx.data_mut(|data| data.insert_temp(id, open));
-        }
+        self.update_notice(ctx);
+        self.creation_dialog(ctx);
+        self.clipboard_import_dialog(ctx);
+        self.clear_groups_dialog(ctx);
+        self.capture_dialog(ctx);
+        self.view_tool_dialogs(ctx);
         let id = egui::Id::new("application-preview-selector");
         let mut open = ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
         if open {
@@ -1409,7 +2075,15 @@ impl App {
         }
     }
 
-    fn menu_copy(&self, ctx: &egui::Context) {
+    pub(crate) fn has_slide_clipboard(&self, ctx: &egui::Context) -> bool {
+        ctx.data(|d| {
+            matches!(
+                d.get_temp::<Clipboard>(egui::Id::new(CLIPBOARD)),
+                Some(Clipboard::Slides(_))
+            )
+        })
+    }
+    pub(crate) fn menu_copy(&self, ctx: &egui::Context) {
         let Some(slide) = self.slide() else {
             return;
         };
@@ -1417,13 +2091,18 @@ impl App {
             self.selected_object
                 .and_then(|index| slide.objects.get(index))
                 .cloned()
+                .map(Box::new)
                 .map(Clipboard::Object)
         } else {
             None
         }
-        .unwrap_or_else(|| Clipboard::Slide(slide.clone()));
+        .unwrap_or_else(|| Clipboard::Slides(self.selected_slides()));
         let text = match &clipboard {
-            Clipboard::Slide(slide) => slide.plain_text(),
+            Clipboard::Slides(slides) => slides
+                .iter()
+                .map(Slide::plain_text)
+                .collect::<Vec<_>>()
+                .join("\n\n"),
             Clipboard::Object(object) => match &object.content {
                 ObjectContent::Text { text } => text.text.clone(),
                 _ => object.name.clone(),
@@ -1432,32 +2111,21 @@ impl App {
         ctx.copy_text(text);
         ctx.data_mut(|data| data.insert_temp(egui::Id::new(CLIPBOARD), clipboard));
     }
-    fn menu_paste(&mut self, ctx: &egui::Context) {
+    pub(crate) fn menu_paste(&mut self, ctx: &egui::Context) {
         let Some(clipboard) = ctx.data(|data| data.get_temp::<Clipboard>(egui::Id::new(CLIPBOARD)))
         else {
             return;
         };
-        self.checkpoint();
         match clipboard {
-            Clipboard::Slide(mut slide) => {
-                slide.id = new_id();
-                for object in &mut slide.objects {
-                    object.id = new_id();
-                }
-                let index = self.selected_slide + 1;
-                self.workspace.presentations[self.selected_presentation]
-                    .slides
-                    .insert(index, slide);
-                self.selected_slide = index;
-                self.selected_object = None;
-            }
+            Clipboard::Slides(slides) => self.insert_slide_copies(slides),
             Clipboard::Object(mut object) => {
-                object.id = new_id();
+                self.checkpoint();
+                object.renew_id();
                 object.rect.x += 20.;
                 object.rect.y += 20.;
                 let slide = &mut self.workspace.presentations[self.selected_presentation].slides
                     [self.selected_slide];
-                slide.objects.push(object);
+                slide.objects.push(*object);
                 self.selected_object = Some(slide.objects.len() - 1);
             }
         }
@@ -1471,28 +2139,19 @@ impl App {
             self.editor_selected_action(crate::editor::commands::ObjectAction::Delete, ctx);
             return;
         }
-        self.checkpoint();
-        let slide = &mut self.workspace.presentations[self.selected_presentation].slides
-            [self.selected_slide];
-        if let Some(index) = object {
-            slide.objects.remove(index);
-            self.selected_object = None;
-        } else {
-            self.workspace.presentations[self.selected_presentation]
-                .slides
-                .remove(self.selected_slide);
-            self.selected_slide = self.selected_slide.min(
-                self.workspace.presentations[self.selected_presentation]
-                    .slides
-                    .len()
-                    - 1,
-            );
-            self.selected_object = None;
-        }
-        self.features.playback_selection = None;
+        self.delete_selected_slides();
     }
 }
+#[cfg(test)]
 fn presentation_from_text(source: &str, name: &str, russian: bool) -> Result<Presentation, String> {
+    presentation_from_text_with_options(source, name, russian, &StudioSettings::default())
+}
+fn presentation_from_text_with_options(
+    source: &str,
+    name: &str,
+    russian: bool,
+    settings: &StudioSettings,
+) -> Result<Presentation, String> {
     let source = source
         .trim_start_matches('\u{feff}')
         .replace("\r\n", "\n")
@@ -1501,12 +2160,16 @@ fn presentation_from_text(source: &str, name: &str, russian: bool) -> Result<Pre
     let mut lines = Vec::new();
     for line in source.lines() {
         if line.trim().is_empty() {
-            if !lines.is_empty() {
+            if settings.import_empty_lines && !lines.is_empty() {
                 paragraphs.push(lines.join("\n"));
                 lines.clear();
             }
         } else {
             lines.push(line);
+            if settings.import_lines > 0 && lines.len() >= usize::from(settings.import_lines) {
+                paragraphs.push(lines.join("\n"));
+                lines.clear();
+            }
         }
     }
     if !lines.is_empty() {
@@ -1529,6 +2192,8 @@ fn presentation_from_text(source: &str, name: &str, russian: bool) -> Result<Pre
         .into());
     }
     Ok(Presentation {
+        copyright: Default::default(),
+        announcement: false,
         id: new_id(),
         name: name.into(),
         category: "Presentation".into(),
@@ -1590,6 +2255,23 @@ fn command_matches(query: &str, russian: bool) -> Vec<(String, Item)> {
     }
     let mut output = vec![];
     collect(&menus(), "", &query.to_lowercase(), russian, &mut output);
+    let mut extras = Vec::new();
+    collect(
+        &desktop::sections(),
+        "",
+        &query.to_lowercase(),
+        russian,
+        &mut extras,
+    );
+    for (path, item) in extras {
+        if let Content::Action(action) = item.content
+            && !output
+                .iter()
+                .any(|(_, old)| matches!(old.content,Content::Action(a) if a==action))
+        {
+            output.push((path, item));
+        }
+    }
     output
 }
 
@@ -1655,6 +2337,130 @@ mod tests {
         );
     }
 
+    #[test]
+    fn desktop_menu_routes_clicks_and_keeps_dialog_state_separate() {
+        for language in ["en", "ru"] {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let mut app = App::open(&ctx, dir.path().into(), 0, true, None, false, false);
+            app.ui_state.desktop_layout = true;
+            app.workspace = crate::startup::blank("Live", language);
+            assert!(!app.menu_action_enabled(&ctx, Action::Edit));
+            assert!(!app.menu_action_enabled(&ctx, Action::Reflow));
+            app.open_application_menu(&ctx, "File");
+            for _ in 0..4 {
+                frame(&mut app, &ctx, vec![]);
+            }
+            click(&mut app, &ctx, Action::NewPresentation);
+            assert!(app.ui_state.new_document.take().is_some());
+            assert!(app.workspace.presentations.is_empty());
+            app.open_application_menu(&ctx, "View/Slide View");
+            for _ in 0..4 {
+                frame(&mut app, &ctx, vec![]);
+            }
+            click(&mut app, &ctx, Action::Table);
+            assert!(app.ui_state.grid_mode == GridMode::Table);
+            assert!(!app.ui_state.application_menu_open);
+            app.open_application_menu(&ctx, "Help");
+            for _ in 0..4 {
+                frame(&mut app, &ctx, vec![]);
+            }
+            click(&mut app, &ctx, Action::Guide);
+            assert_eq!(app.ui_state.views.help, Some(1));
+            assert!(app.workspace.presentations.is_empty());
+        }
+    }
+    #[test]
+    fn native_menu_labels_exclude_third_party_product_names() {
+        fn inspect(items: &[Item]) {
+            for item in items {
+                let mut labels = vec![item.english, item.russian, item.shortcut];
+                match &item.content {
+                    Content::Submenu(children) => inspect(children),
+                    Content::Unavailable(en, ru) => labels.extend([*en, *ru]),
+                    _ => {}
+                }
+                for label in labels {
+                    let lower = label.to_lowercase();
+                    assert!(
+                        ![
+                            "propresenter",
+                            "procontent",
+                            "prodisplay",
+                            "prores",
+                            "renewed vision"
+                        ]
+                        .iter()
+                        .any(|name| lower.contains(name)),
+                        "{label}"
+                    );
+                }
+            }
+        }
+        inspect(&desktop::menu_bar());
+        inspect(&menus());
+    }
+    #[test]
+    fn desktop_view_window_and_help_have_their_own_routes() {
+        let sections = desktop::sections();
+        assert_eq!(
+            sections.iter().map(|m| m.russian).collect::<Vec<_>>(),
+            [
+                "Файл",
+                "Правка",
+                "Презентация",
+                "Экраны",
+                "Вид",
+                "Окно",
+                "Справка"
+            ]
+        );
+        let Content::Submenu(items) = &sections[5].content else {
+            panic!()
+        };
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.russian)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>(),
+            [
+                "Восстановить",
+                "Свернуть",
+                "Развернуть",
+                "Новый вывод в окне"
+            ]
+        );
+        let Content::Submenu(items) = &sections[6].content else {
+            panic!()
+        };
+        assert_eq!(items.last().unwrap().shortcut, "Alt+M");
+        let commands = items
+            .iter()
+            .filter_map(|i| match i.content {
+                Content::Action(action) => Some(action),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            commands,
+            [
+                Action::Support,
+                Action::Guide,
+                Action::FeatureCatalog,
+                Action::Training,
+                Action::Samples,
+                Action::Status,
+                Action::ReportIssue,
+                Action::Feedback,
+                Action::WhatsNew,
+                Action::ReleaseNotes,
+                Action::FindPointer,
+            ]
+        );
+        assert_eq!(items[2].russian, "Все возможности ↗");
+        assert_eq!(items[2].english, "All features ↗");
+    }
     #[test]
     fn nested_file_menu_pointer_creates_real_presentation_in_both_languages() {
         for language in ["en", "ru"] {

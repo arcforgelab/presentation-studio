@@ -69,6 +69,7 @@ pub(crate) fn parse(bytes: &[u8], name: &str) -> Result<ProDocument> {
         action.set_child(23, &slide_type);
         let mut cue = Message::default();
         cue.set_child(1, &uuid(&format!("{slide_id}-template-cue")));
+        cue.set_uint(12, 1);
         cue.set_text(2, &template.text(2));
         cue.push(10, 2, action.encode());
         for action in template.all(3) {
@@ -97,9 +98,12 @@ impl ThemeEnvelope {
     ) -> Result<Vec<u8>> {
         let mut root = self.message.clone();
         for (index, (new, old)) in new.slides.iter().zip(&old.slides).enumerate() {
-            if new.notes != old.notes || new.transition_ms != old.transition_ms {
+            if new.behavior != old.behavior
+                || new.notes != old.notes
+                || new.transition_ms != old.transition_ms
+            {
                 return Err(CompatError::Unsupported(
-                    "theme slide notes or transition changes are not represented by Template.Slide"
+                    "theme slide behavior, notes or transition changes are not represented by Template.Slide"
                         .into(),
                 ));
             }
@@ -126,6 +130,11 @@ impl ThemeEnvelope {
 /// Create an installed theme payload (`Template.Document`). A `.proTheme` archive
 /// wrapper and native application's import behavior require separate validation.
 pub fn export_theme(presentation: &Presentation) -> Result<Vec<u8>> {
+    if presentation.announcement {
+        return Err(CompatError::Unsupported(
+            "A theme cannot specify an announcement destination".into(),
+        ));
+    }
     if !presentation.arrangements.is_empty() {
         return Err(CompatError::Unsupported(
             "theme arrangements are not part of Template.Document".into(),

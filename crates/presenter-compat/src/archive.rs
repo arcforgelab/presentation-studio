@@ -5,10 +5,32 @@ use presenter_core::{
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{Cursor, Read, Write},
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
 };
-const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_ARCHIVE: u64 = 64 * 1024 * 1024 * 1024;
+pub(crate) const MAX_MEDIA: u64 = 16 * 1024 * 1024 * 1024;
+const MAX_METADATA: u64 = 512 * 1024 * 1024;
+fn same_file_contents(left: &str, right: &str) -> std::io::Result<bool> {
+    let mut a = fs::File::open(left)?;
+    let mut b = fs::File::open(right)?;
+    let len = a.metadata()?.len();
+    if b.metadata()?.len() != len || len > MAX_MEDIA {
+        return Ok(false);
+    }
+    let mut x = [0; 32768];
+    let mut y = [0; 32768];
+    loop {
+        let n = a.read(&mut x)?;
+        if n == 0 {
+            return Ok(b.read(&mut y)? == 0);
+        }
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+    }
+}
 const MAX_ENTRIES: usize = 4096;
 #[derive(Debug, Default)]
 pub struct ImportReport {
@@ -68,8 +90,12 @@ pub(crate) fn extract_asset(
     directory: &Path,
     name: &str,
     kind: MediaKind,
-    bytes: &[u8],
+    source: impl Read,
+    expected: u64,
 ) -> Result<MediaAsset> {
+    if expected > MAX_MEDIA {
+        return Err(CompatError::UnsafeArchive("media exceeds 16 GiB".into()));
+    }
     let id = new_id();
     let ext = Path::new(name)
         .extension()
@@ -81,9 +107,19 @@ pub(crate) fn extract_asset(
         .write(true)
         .create_new(true)
         .open(&path)?;
-    file.write_all(bytes)?;
+    let mut output = std::io::BufWriter::with_capacity(256 * 1024, &mut file);
+    let actual = std::io::copy(&mut source.take(expected + 1), &mut output)?;
+    output.flush()?;
+    drop(output);
+    if actual != expected {
+        return Err(CompatError::UnsafeArchive(
+            "media length changed during import".into(),
+        ));
+    }
     file.sync_all()?;
     Ok(MediaAsset {
+        markers: Vec::new(),
+        presentation: Default::default(),
         id,
         name: Path::new(name)
             .file_name()
@@ -101,12 +137,15 @@ pub(crate) fn resolve_asset(source: &str, map: &HashMap<String, String>) -> Opti
     if let Some(p) = map.get(&normalized) {
         return Some(p.clone());
     }
-    let suffixes = map
-        .iter()
-        .filter(|(name, _)| normalized.ends_with(&format!("/{name}")))
-        .collect::<Vec<_>>();
-    if suffixes.len() == 1 {
-        return Some(suffixes[0].1.clone());
+    // Check the components of this URL, not every imported file, for the
+    // common case of a managed path under an old Documents directory.
+    let mut suffixes = normalized
+        .match_indices('/')
+        .filter_map(|(at, _)| map.get(&normalized[at + 1..]));
+    if let Some(single) = suffixes.next()
+        && suffixes.next().is_none()
+    {
+        return Some(single.clone());
     }
     let basename = normalized.rsplit('/').next()?;
     let matches = map
@@ -119,11 +158,11 @@ pub(crate) fn resolve_asset(source: &str, map: &HashMap<String, String>) -> Opti
         // Installed themes may retain a stale folder URL while several stock
         // folders carry byte-identical copies of the same asset. Such copies
         // are interchangeable; differing bytes remain ambiguous and are refused.
-        let first = fs::read(matches[0].1).ok()?;
+        let first = matches[0].1;
         if matches
             .iter()
             .skip(1)
-            .all(|(_, path)| fs::read(path).is_ok_and(|bytes| bytes == first))
+            .all(|(_, path)| same_file_contents(first, path).unwrap_or(false))
         {
             Some(matches[0].1.clone())
         } else {
@@ -205,7 +244,7 @@ pub(crate) fn relink(r: &mut ImportReport, map: &HashMap<String, String>) {
     }
 }
 pub fn import_path(path: &Path) -> Result<ImportReport> {
-    import_impl(path, None)
+    Ok(import_impl(path, None, None)?.0)
 }
 fn playlist_entry_name(name: &str) -> bool {
     let normalized = name.to_lowercase();
@@ -274,24 +313,23 @@ fn copy_linked_assets(
         total = total
             .checked_add(meta.len())
             .ok_or_else(|| CompatError::UnsafeArchive("linked asset size overflow".into()))?;
-        if !meta.is_file() || meta.len() > MAX_DOCUMENT as u64 || total > MAX_ARCHIVE {
+        if !meta.is_file() || meta.len() > MAX_MEDIA || total > MAX_ARCHIVE {
             return Err(CompatError::UnsafeArchive(
                 "linked media exceeds import bounds".into(),
             ));
         }
         let media = if let Some(staging) = staging {
-            let mut bytes = vec![];
-            fs::File::open(&source)?
-                .take(MAX_DOCUMENT as u64 + 1)
-                .read_to_end(&mut bytes)?;
-            if bytes.len() > MAX_DOCUMENT || bytes.len() as u64 != meta.len() {
-                return Err(CompatError::UnsafeArchive(
-                    "linked media changed beyond its preflight size".into(),
-                ));
-            }
-            extract_asset(staging, &reference, kind, &bytes)?
+            extract_asset(
+                staging,
+                &reference,
+                kind,
+                fs::File::open(&source)?,
+                meta.len(),
+            )?
         } else {
             MediaAsset {
+                markers: Vec::new(),
+                presentation: Default::default(),
                 id: new_id(),
                 name: source
                     .file_name()
@@ -326,15 +364,29 @@ pub fn import_path_with_assets(path: &Path, assets_dir: &Path) -> Result<ImportR
     if path.is_dir() {
         return crate::workspace::import_workspace_with_assets(path, assets_dir);
     }
-    import_impl(path, Some(assets_dir))
+    Ok(import_impl(path, Some(assets_dir), None)?.0)
 }
-fn import_impl(path: &Path, assets_dir: Option<&Path>) -> Result<ImportReport> {
-    if fs::metadata(path)?.len() > MAX_ARCHIVE {
-        return Err(CompatError::UnsafeArchive("input exceeds 512 MiB".into()));
+/// A file inside a Documents workspace can be either raw protobuf or a ZIP
+/// wrapper. Only the latter may extract local resources here. In particular
+/// never follow arbitrary URLs in a raw document during directory migration.
+pub(crate) fn import_impl(
+    path: &Path,
+    assets_dir: Option<&Path>,
+    directory: Option<&mut crate::workspace::Directory>,
+) -> Result<(ImportReport, bool)> {
+    let in_workspace = directory.is_some();
+    let mut input = fs::File::open(path)?;
+    let len = input.metadata()?.len();
+    if len > MAX_ARCHIVE + MAX_DOCUMENT as u64 {
+        return Err(CompatError::UnsafeArchive(
+            "input exceeds archive size limit".into(),
+        ));
     }
-    let bytes = fs::read(path)?;
+    let mut magic = [0u8; 2];
+    let zip = input.read(&mut magic)? == 2 && &magic == b"PK";
+    input.rewind()?;
     let mut r = ImportReport::default();
-    let staging = if let Some(dir) = assets_dir {
+    let staging = if let Some(dir) = assets_dir.filter(|_| zip || !in_workspace) {
         fs::create_dir_all(dir)?;
         Some(
             tempfile::Builder::new()
@@ -345,7 +397,21 @@ fn import_impl(path: &Path, assets_dir: Option<&Path>) -> Result<ImportReport> {
         None
     };
     let mut assets = HashMap::new();
-    if !bytes.starts_with(b"PK") {
+    if !zip {
+        if len > MAX_DOCUMENT as u64 {
+            return Err(CompatError::UnsafeArchive(
+                "document exceeds 128 MiB".into(),
+            ));
+        }
+        let mut bytes = Vec::new();
+        input
+            .take(MAX_DOCUMENT as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != len {
+            return Err(CompatError::UnsafeArchive(
+                "document changed during import".into(),
+            ));
+        }
         if path
             .extension()
             .and_then(|s| s.to_str())
@@ -366,18 +432,22 @@ fn import_impl(path: &Path, assets_dir: Option<&Path>) -> Result<ImportReport> {
                 "unrecognized native document or older XML format".into(),
             ));
         }
-        copy_linked_assets(
-            &mut r,
-            path,
-            staging.as_ref().map(|s| s.path()),
-            &mut assets,
-        )?;
+        if !in_workspace {
+            copy_linked_assets(
+                &mut r,
+                path,
+                staging.as_ref().map(|s| s.path()),
+                &mut assets,
+            )?;
+        }
     } else {
-        let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
+        let mut archive =
+            zip::ZipArchive::new(std::io::BufReader::with_capacity(128 * 1024, input))?;
         if archive.len() > MAX_ENTRIES {
             return Err(CompatError::UnsafeArchive("more than 4096 entries".into()));
         }
         let mut total = 0u64;
+        let mut metadata_bytes = 0_u64;
         let mut names = HashSet::new();
         for i in 0..archive.len() {
             let entry = archive.by_index(i)?;
@@ -395,17 +465,36 @@ fn import_impl(path: &Path, assets_dir: Option<&Path>) -> Result<ImportReport> {
             if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
                 return Err(CompatError::UnsafeArchive("symlink entry".into()));
             }
-            if entry.size() > MAX_DOCUMENT as u64 {
-                return Err(CompatError::UnsafeArchive("entry exceeds 128 MiB".into()));
+            if media_kind(entry.name()).is_some() {
+                if entry.size() > MAX_MEDIA
+                    || (entry.size() > 128 * 1024 * 1024
+                        && entry.size() > entry.compressed_size().saturating_mul(512))
+                {
+                    return Err(CompatError::UnsafeArchive(
+                        "media exceeds 16 GiB or expansion ratio".into(),
+                    ));
+                }
+            } else {
+                metadata_bytes = metadata_bytes
+                    .checked_add(entry.size())
+                    .ok_or_else(|| CompatError::UnsafeArchive("metadata size overflow".into()))?;
+                if entry.size() > MAX_DOCUMENT as u64 || metadata_bytes > MAX_METADATA {
+                    return Err(CompatError::UnsafeArchive(
+                        "native metadata exceeds limits".into(),
+                    ));
+                }
             }
             total = total
                 .checked_add(entry.size())
                 .ok_or_else(|| CompatError::UnsafeArchive("size overflow".into()))?;
             if total > MAX_ARCHIVE {
                 return Err(CompatError::UnsafeArchive(
-                    "expanded package exceeds 512 MiB".into(),
+                    "expanded package exceeds 64 GiB".into(),
                 ));
             }
+        }
+        if let Some(budget) = directory {
+            budget.reserve_archive(archive.len(), total, metadata_bytes)?;
         }
         let mut remaining = 0;
         for i in 0..archive.len() {
@@ -417,39 +506,50 @@ fn import_impl(path: &Path, assets_dir: Option<&Path>) -> Result<ImportReport> {
             let native = name.to_lowercase().ends_with(".pro")
                 || name.to_lowercase().ends_with(".protheme")
                 || name.rsplit('/').next() == Some("Theme");
-            let playlist = playlist_entry_name(&name);
+            let playlist = !in_workspace && playlist_entry_name(&name);
             let kind = media_kind(&name);
-            if native || playlist || (kind.is_some() && staging.is_some()) {
+            if native || playlist {
                 let mut data = vec![];
                 (&mut entry)
                     .take(MAX_DOCUMENT as u64 + 1)
                     .read_to_end(&mut data)?;
-                if data.len() > MAX_DOCUMENT {
+                if data.len() > MAX_DOCUMENT || data.len() as u64 != entry.size() {
                     return Err(CompatError::UnsafeArchive(
                         "actual entry size exceeds limit".into(),
                     ));
                 }
                 if native {
-                    add_document(&mut r, &data, Some(name.clone()))?;
+                    let source = if in_workspace {
+                        path.to_string_lossy().into_owned()
+                    } else {
+                        name.clone()
+                    };
+                    add_document(&mut r, &data, Some(source))?;
                 } else if playlist {
                     let document = crate::ProPlaylistDocument::parse(&data)?;
                     r.warnings.extend(document.warnings().iter().cloned());
                     r.native_playlists.push(document);
-                } else {
-                    let media = extract_asset(
-                        staging.as_ref().unwrap().path(),
-                        &name,
-                        kind.unwrap(),
-                        &data,
-                    )?;
-                    assets.insert(name.to_lowercase(), media.path.clone());
-                    r.media.push(media);
                 }
+            } else if let (Some(stage), Some(kind)) = (&staging, kind) {
+                let size = entry.size();
+                let media = extract_asset(stage.path(), &name, kind, &mut entry, size)?;
+                assets.insert(name.to_lowercase(), media.path.clone());
+                r.media.push(media);
             } else {
                 remaining += 1;
             }
         }
-        if remaining > 0 {
+        if in_workspace && r.native_documents.len() != 1 {
+            return Err(CompatError::Unsupported(
+                "Ожидался архив одной презентации или темы.".into(),
+            ));
+        }
+        if in_workspace && remaining > 0 {
+            r.warnings.push(format!(
+                "«{}». Дополнительные файлы архива ({remaining}) сохранены в оригинале.",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        } else if remaining > 0 {
             r.warnings.push(if staging.is_none(){format!("{remaining} package entries remain in the source archive; asset relinking requires managed import. Keep the original package.")}else{format!("{remaining} unsupported entries remain in the original package. Keep the original package.")});
         }
     }
@@ -485,7 +585,7 @@ fn import_impl(path: &Path, assets_dir: Option<&Path>) -> Result<ImportReport> {
     if let Some(dir) = staging {
         let _ = dir.keep();
     }
-    Ok(r)
+    Ok((r, zip))
 }
 #[cfg(test)]
 mod tests {
@@ -555,6 +655,8 @@ mod tests {
         fs::write(theme_dir.join("Assets/logo.png"), b"private test image").unwrap();
         let mut p = presenter_core::Workspace::demo().presentations.remove(0);
         p.slides[0].objects.push(presenter_core::SlideObject {
+            builds: Default::default(),
+            appearance: Default::default(),
             id: new_id(),
             name: "Logo".into(),
             rect: Default::default(),
@@ -601,6 +703,8 @@ mod tests {
     fn raw_playlist_pair() -> Vec<u8> {
         use crate::wire::Message;
         let media = MediaAsset {
+            markers: Vec::new(),
+            presentation: Default::default(),
             id: "media-one".into(),
             name: "One".into(),
             path: "Media/one.png".into(),

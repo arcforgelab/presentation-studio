@@ -1,6 +1,24 @@
 //! Small bounded messages shared by the decoder and its supervisor.
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Channel {
+    #[default]
+    Background,
+    Announcements,
+    Audio,
+}
+impl Channel {
+    pub const ALL: [Self; 3] = [Self::Background, Self::Announcements, Self::Audio];
+    pub fn transport(self) -> &'static str {
+        match self {
+            Self::Background => "/media/transport",
+            Self::Audio => "/audio/transport",
+            Self::Announcements => "/announcements/transport",
+        }
+    }
+}
+
 pub const MAX_TRANSPORT_LINE: usize = 8192;
 pub const TRANSPORT_QUEUE_CAPACITY: usize = 16;
 
@@ -9,6 +27,8 @@ pub struct TransportStatus {
     pub media_id: Option<String>,
     pub available: bool,
     pub playing: bool,
+    #[serde(default)]
+    pub has_audio: bool,
     pub ended: bool,
     pub position_seconds: f64,
     pub duration_seconds: Option<f64>,
