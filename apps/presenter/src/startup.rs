@@ -951,6 +951,11 @@ mod tests {
         let mut app = App::open(&ctx, dir.path().into(), 0, false, None, false, false);
         app.startup = Startup::new(false, "ru", &[]);
         app.startup.set(Phase::Studio, &ctx);
+        // The next native frame reports the fitted client size. On a small
+        // Windows work area the requested 1440x920 rectangle never arrives.
+        let requested = Phase::Studio.size();
+        let studio_size =
+            work_area(&ctx).map_or(requested, |work| fit_window(requested, work).size());
         let mut frame = |size| {
             let mut pending = false;
             let input = egui::RawInput {
@@ -962,7 +967,7 @@ mod tests {
             pending
         };
         assert!(frame(Phase::Splash.size()));
-        assert!(!frame(Phase::Studio.size()));
+        assert!(!frame(studio_size));
         assert!(!frame(Phase::Splash.size()));
     }
 
